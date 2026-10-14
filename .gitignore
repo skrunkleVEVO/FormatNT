@@ -1,4 +1,46 @@
+# Virtual environments
 venv/
+.venv/
+env/
+ENV/
+
+# Python caches & build artifacts
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Downloaded / converted media (the app writes to ~/Downloads, but never commit stray outputs)
+Media-Downloads/
+Converted/
+downloads/
+output/
+/*.mp4
+/*.mkv
+/*.mov
+/*.avi
+/*.webm
+/*.mp3
+/*.wav
+/*.m4a
+/*.flac
+/*.ogg
+/*.aac
+/*.part
+/*.ytdl
+
+# Streamlit / local config
 .streamlit/secrets.toml
+*.log
+
+# OS / editor noise
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

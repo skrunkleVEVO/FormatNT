@@ -76,7 +76,8 @@ AUDIO_BITRATES = ["320", "256", "192", "128"]
 # Page setup & styling
 # --------------------------------------------------------------------------- #
 
-st.set_page_config(page_title="MediaConvDown", page_icon="🎬", layout="wide")
+APP_ICON = Path(__file__).parent / "assets" / "icon.png"
+st.set_page_config(page_title="MediaConvDown", page_icon=str(APP_ICON) if APP_ICON.exists() else "🎬", layout="wide")
 
 st.markdown(
     """
