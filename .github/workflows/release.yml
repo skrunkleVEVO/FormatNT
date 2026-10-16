@@ -36,7 +36,7 @@ jobs:
 
       - name: Build formatnt.exe
         run: >
-          pyinstaller --noconfirm --onefile --name formatnt --icon assets/icon.ico
+          pyinstaller --noconfirm --onefile --name formatnt --icon assets/icon.ico --paths .
           --add-data "formatnt/web;formatnt/web" --collect-submodules formatnt --collect-all vtracer
           --distpath release packaging/formatnt_entry.py
 
