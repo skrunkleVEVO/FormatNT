@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "formatnt"
+dynamic = ["version"]
+description = "A local, keyboard-driven media toolkit: download, convert, compress to an exact size, trim and crop."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+    "yt-dlp",
+    "pillow>=11.3",
+    "vtracer>=0.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+formatnt = "formatnt.__main__:main"
+
+[tool.setuptools]
+packages = ["formatnt"]
+
+[tool.setuptools.dynamic]
+version = { attr = "formatnt.__version__" }
+
+# The built web UI (npm run build in web/) ships inside the package.
+[tool.setuptools.package-data]
+formatnt = ["web/*", "web/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

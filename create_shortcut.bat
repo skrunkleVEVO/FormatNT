@@ -1,15 +1,15 @@
 @echo off
-rem Creates a "MediaConvDown" shortcut on your desktop that launches start.bat.
+rem Creates a "formatnt" shortcut on your desktop that launches start.bat.
 setlocal
 set "APPDIR=%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$app = $env:APPDIR.TrimEnd('\');" ^
   "$desktop = [Environment]::GetFolderPath('Desktop');" ^
-  "$lnk = Join-Path $desktop 'MediaConvDown.lnk';" ^
+  "$lnk = Join-Path $desktop 'formatnt.lnk';" ^
   "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk);" ^
   "$s.TargetPath = Join-Path $app 'start.bat';" ^
   "$s.WorkingDirectory = $app;" ^
-  "$s.Description = 'MediaConvDown - media downloader and file converter';" ^
+  "$s.Description = 'formatnt - local media toolkit';" ^
   "$s.WindowStyle = 7;" ^
   "$ico = Join-Path $app 'assets\icon.ico';" ^
   "if (Test-Path $ico) { $s.IconLocation = \"$ico,0\" };" ^
@@ -18,6 +18,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 if errorlevel 1 (
     echo Failed to create the shortcut.
 ) else (
-    echo Double-click "MediaConvDown" on your desktop to start the app.
+    echo Double-click "formatnt" on your desktop to start the app.
 )
 pause

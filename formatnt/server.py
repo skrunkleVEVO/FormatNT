@@ -1,0 +1,440 @@
+"""HTTP API (FastAPI) + static web UI. Bound to localhost only."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Literal
+
+import yt_dlp
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+from pydantic import BaseModel, Field
+
+from . import __version__, compressor, downloader, ffmpeg, geometry, hardware, pipeline, presets
+from .config import WEB_DIST, WORKSPACE_DIR, Settings, get_settings, output_dir, save_settings
+from .jobs import JobContext, JobQueue
+from .spec import AUDIO_FORMATS, CONTAINER_CODECS, IMAGE_FORMATS, VIDEO_FORMATS, ProcessSpec
+
+app = FastAPI(title="formatnt", version=__version__)
+engine = JobQueue(get_settings().max_workers)
+THUMB_DIR = WORKSPACE_DIR / ".thumbs"
+WORKSPACE_TTL = 7 * 24 * 3600
+
+
+# --------------------------------------------------------------------------- #
+# Workspace files (uploads)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class StoredFile:
+    id: str
+    name: str
+    path: str
+    kind: str
+    info: dict
+    added: float
+
+    def public(self) -> dict:
+        d = asdict(self)
+        d.pop("path")
+        return d
+
+
+FILES: dict[str, StoredFile] = {}
+
+
+def _load_workspace() -> None:
+    WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    for meta in WORKSPACE_DIR.glob("*/meta.json"):
+        try:
+            f = StoredFile(**json.loads(meta.read_text("utf-8")))
+        except (OSError, ValueError, TypeError):
+            continue
+        if now - f.added > WORKSPACE_TTL or not Path(f.path).exists():
+            shutil.rmtree(meta.parent, ignore_errors=True)
+            continue
+        FILES[f.id] = f
+
+
+def _file(file_id: str) -> StoredFile:
+    f = FILES.get(file_id)
+    if not f:
+        raise HTTPException(404, "File not found - it may have been removed from the workspace")
+    return f
+
+
+def _info(f: StoredFile) -> ffmpeg.MediaInfo:
+    return ffmpeg.MediaInfo(**f.info)
+
+
+@app.post("/api/files")
+async def upload(files: list[UploadFile]) -> list[dict]:
+    out = []
+    for up in files:
+        name = Path(up.filename or "file").name
+        if not ffmpeg.kind_of(name):
+            raise HTTPException(415, f"Unsupported file type: {name}")
+        fid = uuid.uuid4().hex[:12]
+        folder = WORKSPACE_DIR / fid
+        folder.mkdir(parents=True)
+        dst = folder / name
+        with dst.open("wb") as fh:
+            await asyncio.to_thread(shutil.copyfileobj, up.file, fh, 4 * 1024 * 1024)
+        try:
+            info = await asyncio.to_thread(_probe_any, dst)
+        except Exception as e:  # noqa: BLE001
+            shutil.rmtree(folder, ignore_errors=True)
+            raise HTTPException(422, f"Couldn't read {name}: {e}") from e
+        f = StoredFile(fid, name, str(dst), info.kind, info.dict(), time.time())
+        (folder / "meta.json").write_text(json.dumps(asdict(f)), "utf-8")
+        FILES[fid] = f
+        out.append(f.public())
+    return out
+
+
+def _probe_any(path: Path) -> ffmpeg.MediaInfo:
+    if ffmpeg.kind_of(path) == "image":
+        with Image.open(path) as im:
+            w, h = im.size
+            if (im.getexif() or {}).get(0x0112) in (5, 6, 7, 8):  # EXIF says rotated 90/270
+                w, h = h, w
+            return ffmpeg.MediaInfo(kind="image", size=path.stat().st_size, width=w, height=h,
+                                    format_name=(im.format or "").lower())  # fmt: skip
+    return ffmpeg.probe(path)
+
+
+@app.get("/api/files")
+def list_files() -> list[dict]:
+    return [f.public() for f in sorted(FILES.values(), key=lambda f: f.added)]
+
+
+@app.delete("/api/files/{file_id}")
+def remove_file(file_id: str) -> dict:
+    f = FILES.pop(file_id, None)
+    if f:
+        shutil.rmtree(Path(f.path).parent, ignore_errors=True)
+    return {"ok": True}
+
+
+@app.get("/api/files/{file_id}/raw")
+def raw_file(file_id: str) -> FileResponse:
+    f = _file(file_id)
+    return FileResponse(f.path, filename=f.name)  # Range requests -> scrubbable <video>
+
+
+@app.get("/api/files/{file_id}/thumb")
+def thumb(file_id: str, t: float = Query(0, ge=0), w: int = Query(480, ge=32, le=1920)) -> FileResponse:
+    """Frame at `t` seconds (videos) or a downscaled copy (images). Cached on disk."""
+    f = _file(file_id)
+    THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(f"{f.id}:{t:.2f}:{w}".encode()).hexdigest()[:16]
+    dst = THUMB_DIR / f"{key}.jpg"
+    if not dst.exists():
+        if f.kind == "image":
+            with Image.open(f.path) as im:
+                im.thumbnail((w, w * 4))
+                im.convert("RGB").save(dst, "JPEG", quality=82)
+        elif f.kind == "video":
+            r = subprocess.run(
+                [ffmpeg.FFMPEG or "ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", f.path, "-frames:v", "1",
+                 "-vf", f"scale={w}:-2", "-q:v", "4", "-y", str(dst)],
+                capture_output=True, creationflags=ffmpeg.CREATE_NO_WINDOW, timeout=30,
+            )  # fmt: skip
+            if r.returncode != 0 or not dst.exists():
+                raise HTTPException(500, "Couldn't render a frame")
+        else:
+            raise HTTPException(404, "Audio files have no thumbnail")
+    return FileResponse(dst, headers={"Cache-Control": "max-age=86400"})
+
+
+# --------------------------------------------------------------------------- #
+# Planning (instant feedback before running anything)
+# --------------------------------------------------------------------------- #
+
+
+class PlanRequest(BaseModel):
+    file_id: str
+    spec: ProcessSpec
+
+
+@app.post("/api/plan")
+def plan(req: PlanRequest) -> dict:
+    f = _file(req.file_id)
+    info, spec = _info(f), req.spec
+    result: dict = {"kind": f.kind}
+    if f.kind in ("video", "image") and info.width:
+        g = geometry.plan(info.width, info.height, crop=spec.crop, rotate=spec.rotate, resize=spec.resize, even=f.kind == "video")
+        result |= {"width": g.out_w, "height": g.out_h}
+    if f.kind != "image":
+        _, _, dur = pipeline.timeline(info, spec)
+        result["duration"] = dur
+        if spec.rate_mode == "target_size" and f.kind == "video" and spec.format in CONTAINER_CODECS:
+            try:
+                p = compressor.plan_target_size(info, spec, dur)
+                result |= {"plan": p.dict(), "width": p.width, "height": p.height}
+            except ValueError as e:
+                result["error"] = str(e)
+        if f.kind == "video" and spec.format in CONTAINER_CODECS:
+            result["encoder"] = pipeline.resolve_encoder(spec)
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# Jobs
+# --------------------------------------------------------------------------- #
+
+
+class ProcessRequest(BaseModel):
+    file_ids: list[str] = Field(min_length=1, max_length=500)
+    spec: ProcessSpec
+    label: str | None = None  # e.g. preset name, shown in the queue
+
+
+def _process_job(f: StoredFile, spec: ProcessSpec):
+    def fn(ctx: JobContext) -> list[Path]:
+        return pipeline.process(Path(f.path), f.name, _info(f), spec, output_dir(), ctx)
+
+    return fn
+
+
+@app.post("/api/jobs/process")
+def submit_process(req: ProcessRequest) -> list[dict]:
+    files = [_file(fid) for fid in req.file_ids]
+    jobs = []
+    for f in files:
+        title = f"{f.name} → {req.spec.format.upper()}"
+        meta = {"file_id": f.id, "source": f.name, "format": req.spec.format, "label": req.label,
+                "target_mb": req.spec.target_size_mb if req.spec.rate_mode == "target_size" else None}  # fmt: skip
+        jobs.append(engine.submit("process", title, _process_job(f, req.spec), meta).public())
+    return jobs
+
+
+class FrameRequest(BaseModel):
+    file_id: str
+    time: float = Field(0, ge=0)
+    format: Literal["png", "jpg", "webp"] = "png"
+
+
+@app.post("/api/jobs/frame")
+def submit_frame(req: FrameRequest) -> dict:
+    f = _file(req.file_id)
+
+    def fn(ctx: JobContext) -> list[Path]:
+        stamp = f"{int(req.time // 60):02d}m{req.time % 60:06.3f}s".replace(".", "_")
+        dst = pipeline.unique_path(output_dir("Frames"), f"{Path(f.name).stem}_{stamp}", req.format)
+        ctx.update(stage="Grabbing frame", progress=0.3)
+        pipeline.grab_frame(Path(f.path), dst, req.time, ctx)
+        return [dst]
+
+    return engine.submit("frame", f"Frame @ {req.time:.2f}s · {f.name}", fn, {"file_id": f.id, "source": f.name}).public()
+
+
+@app.post("/api/inspect")
+async def inspect(body: dict) -> dict:
+    url = str(body.get("url", "")).strip()
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "Enter a full http(s) URL")
+    try:
+        return await asyncio.to_thread(downloader.inspect, url)
+    except yt_dlp.utils.DownloadError as e:
+        raise HTTPException(422, str(e).replace("ERROR: ", "")) from e
+
+
+@app.post("/api/jobs/download")
+def submit_download(req: downloader.DownloadRequest) -> list[dict]:
+    return [
+        engine.submit("download", item.title, downloader.download_job(item, req),
+                      {"url": item.url, "thumbnail": item.thumbnail, "mode": req.mode, "folder": req.folder}).public()
+        for item in req.items
+    ]  # fmt: skip
+
+
+@app.get("/api/jobs")
+def list_jobs() -> list[dict]:
+    return engine.snapshot()
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str) -> dict:
+    job = engine.jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return job.public(with_log=True)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> dict:
+    job = engine.cancel(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return job.public()
+
+
+@app.post("/api/jobs/{job_id}/retry")
+def retry_job(job_id: str) -> dict:
+    job = engine.retry(job_id)
+    if not job:
+        raise HTTPException(400, "Only failed or canceled jobs can be retried")
+    return job.public()
+
+
+@app.post("/api/jobs/clear")
+def clear_jobs() -> dict:
+    return {"removed": engine.clear()}
+
+
+def _output(job_id: str, n: int) -> Path:
+    job = engine.jobs.get(job_id)
+    if not job or n >= len(job.outputs):
+        raise HTTPException(404, "Output not found")
+    return Path(job.outputs[n]["path"])
+
+
+@app.get("/api/jobs/{job_id}/outputs/{n}")
+def get_output(job_id: str, n: int) -> FileResponse:
+    p = _output(job_id, n)
+    return FileResponse(p, filename=p.name)
+
+
+@app.post("/api/jobs/{job_id}/outputs/{n}/reveal")
+def reveal_output(job_id: str, n: int) -> dict:
+    _reveal(_output(job_id, n))
+    return {"ok": True}
+
+
+@app.post("/api/reveal-output-dir")
+def reveal_output_dir() -> dict:
+    _reveal(output_dir(), select=False)
+    return {"ok": True}
+
+
+def _reveal(p: Path, select: bool = True) -> None:
+    if sys.platform == "win32":
+        subprocess.Popen(["explorer", f"/select,{p}"] if select else ["explorer", str(p)])
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(p)] if select else ["open", str(p)])
+    else:
+        subprocess.Popen(["xdg-open", str(p.parent if select else p)])
+
+
+@app.get("/api/events")
+async def events(request: Request) -> StreamingResponse:
+    """Server-Sent Events: a snapshot, then every job change as it happens."""
+    q = engine.subscribe()
+
+    async def stream():
+        try:
+            yield f"data: {json.dumps({'type': 'snapshot', 'jobs': engine.snapshot()})}\n\n"
+            while not await request.is_disconnected():
+                try:
+                    event = await asyncio.wait_for(q.get(), timeout=15)
+                    yield f"data: {json.dumps(event)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+        finally:
+            engine.unsubscribe(q)
+
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+# --------------------------------------------------------------------------- #
+# Presets, settings, system
+# --------------------------------------------------------------------------- #
+
+
+@app.get("/api/presets")
+def get_presets() -> list[dict]:
+    return [p.model_dump() for p in presets.all_presets()]
+
+
+@app.post("/api/presets")
+def save_preset(p: presets.Preset) -> dict:
+    try:
+        return presets.upsert(p).model_dump()
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.delete("/api/presets/{preset_id}")
+def delete_preset(preset_id: str) -> dict:
+    return {"ok": presets.delete(preset_id)}
+
+
+@app.get("/api/settings")
+def read_settings() -> dict:
+    return get_settings().model_dump()
+
+
+@app.put("/api/settings")
+def write_settings(s: Settings) -> dict:
+    try:
+        Path(s.output_dir).mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise HTTPException(400, f"Can't use that output folder: {e}") from e
+    engine.set_workers(s.max_workers)
+    return save_settings(s).model_dump()
+
+
+@app.get("/api/system")
+def system(refresh: bool = False) -> dict:
+    return {
+        "version": __version__,
+        "ffmpeg": ffmpeg.version(),
+        "ffmpeg_path": ffmpeg.FFMPEG,
+        "ytdlp": yt_dlp.version.__version__,
+        "hardware": hardware.detect(refresh=refresh),
+        "output_dir": str(output_dir()),
+        "formats": {"video": VIDEO_FORMATS, "audio": AUDIO_FORMATS, "image": IMAGE_FORMATS},
+        "container_codecs": {k: v[1] for k, v in CONTAINER_CODECS.items()},
+        "platform": sys.platform,
+    }
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- #
+# Web UI
+# --------------------------------------------------------------------------- #
+
+if (WEB_DIST / "index.html").exists():
+    app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str) -> FileResponse:
+        candidate = (WEB_DIST / path).resolve()
+        if path and candidate.is_file() and WEB_DIST.resolve() in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(WEB_DIST / "index.html")
+else:
+
+    @app.get("/", include_in_schema=False)
+    def no_ui() -> HTMLResponse:
+        return HTMLResponse(
+            "<body style='font:15px system-ui;background:#0a0b0d;color:#ddd;padding:3rem'>"
+            "<h2>formatnt API is running</h2><p>The web UI isn't built yet. Run <code>npm install && npm run build</code> "
+            "in <code>web/</code> (it builds into <code>formatnt/web</code>), or use <code>npm run dev</code> for hot reload. API docs: <a style='color:#c6ff3d' "
+            "href='/docs'>/docs</a></p></body>"
+        )
+
+
+_load_workspace()
+threading.Thread(target=hardware.detect, daemon=True, name="hw-detect").start()
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")

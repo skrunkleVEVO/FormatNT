@@ -15,7 +15,7 @@ dist/
 .mypy_cache/
 .ruff_cache/
 
-# Downloaded / converted media (the app writes to ~/Downloads, but never commit stray outputs)
+# Downloaded / converted media (formatnt writes to ~/Downloads/formatnt, but never commit stray outputs)
 Media-Downloads/
 Converted/
 downloads/
@@ -34,8 +34,12 @@ output/
 /*.part
 /*.ytdl
 
-# Streamlit / local config
-.streamlit/secrets.toml
+# Frontend
+web/node_modules/
+formatnt/web/
+*.tsbuildinfo
+
+# Local logs
 *.log
 
 # OS / editor noise

@@ -1,0 +1,74 @@
+name: Release
+
+# Push a tag like v1.0.0 to build and publish:
+#   formatnt-<ver>-windows-x64.zip   portable formatnt.exe + FFmpeg, unzip and run
+#   formatnt.exe                     the exe alone (uses an FFmpeg you already have)
+#   formatnt-<ver>-py3-none-any.whl  pipx install <url> on any OS
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build web UI
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: pip install -r requirements.txt pyinstaller build
+
+      - name: Build wheel
+        run: python -m build --wheel --outdir release
+
+      - name: Build formatnt.exe
+        run: >
+          pyinstaller --noconfirm --onefile --name formatnt --icon assets/icon.ico
+          --add-data "formatnt/web;formatnt/web" --collect-submodules formatnt --collect-all vtracer
+          --distpath release packaging/formatnt_entry.py
+
+      - name: Bundle FFmpeg into the portable zip
+        shell: pwsh
+        run: |
+          $ver = (python -c "import formatnt; print(formatnt.__version__)").Trim()
+          Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip ffmpeg-src
+          $src = Get-ChildItem ffmpeg-src -Directory | Select-Object -First 1
+          $pkg = "formatnt-$ver-windows-x64"
+          New-Item -ItemType Directory "$pkg/ffmpeg" | Out-Null
+          Copy-Item release/formatnt.exe $pkg
+          Copy-Item "$($src.FullName)/bin/ffmpeg.exe", "$($src.FullName)/bin/ffprobe.exe", "$($src.FullName)/LICENSE" "$pkg/ffmpeg"
+          @"
+          formatnt $ver
+          ============
+          Double-click formatnt.exe. It opens in your browser at http://localhost:8765.
+          Keep the console window open while you use it; close it to quit.
+
+          FFmpeg (ffmpeg\) is a GPL build from https://www.gyan.dev/ffmpeg/builds/ (source: https://ffmpeg.org).
+          Settings and presets live in %APPDATA%\formatnt; output goes to Downloads\formatnt.
+          "@ | Set-Content "$pkg/README.txt" -Encoding utf8
+          Compress-Archive $pkg "release/$pkg.zip"
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v" + (python -c "import formatnt; print(formatnt.__version__)").Trim() }
+          $files = Get-ChildItem release -File | ForEach-Object { $_.FullName }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { gh release upload $tag @files --clobber }
+          else { gh release create $tag @files --title "formatnt $tag" --generate-notes }
