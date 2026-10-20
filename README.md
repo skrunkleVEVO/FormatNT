@@ -9,11 +9,14 @@
 
 | Way | Steps | Needs |
 | --- | --- | --- |
-| **Portable (Windows)** | Download `formatnt-…-windows-x64.zip` from [Releases](https://github.com/skrunkleVEVO/FormatNT/releases/latest), unzip, double-click `formatnt.exe`. It opens in its own window. | Nothing, FFmpeg is included (WebView2 ships with Windows 10/11) |
-| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.2.0/formatnt-1.2.0-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
+| **Installer (Windows, recommended)** | Download `formatnt-…-setup.exe` from [Releases](https://github.com/skrunkleVEVO/FormatNT/releases/latest) and run it. Installs for your user only (no admin prompt), adds a Start menu shortcut, and uninstalls from Settings → Apps. | Nothing, FFmpeg is included (WebView2 ships with Windows 10/11) |
+| **Portable (Windows)** | Download `formatnt-…-windows-x64.zip`, unzip, double-click `formatnt\formatnt.exe`. Keep the folder together. | Same as above |
+| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.3.0/formatnt-1.3.0-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
 | **From source (Windows)** | `git clone https://github.com/skrunkleVEVO/FormatNT && cd FormatNT && start.bat` | Python 3.10+, Node 20.19+ (first run builds the UI); offers to install FFmpeg via winget |
 
-The portable exe is a desktop app: closing its window stops everything, including running encodes. The pipx and source installs open in your browser at <http://localhost:8765>; `formatnt --port 9000 --no-browser` changes the port or skips opening the browser, and `pip install "formatnt[desktop]"` adds a `formatnt-desktop` command for the native window. Either way it only listens on your own machine.
+> **"Windows protected your PC"?** formatnt isn't code-signed yet, so SmartScreen warns about any new download. Click **More info → Run anyway**. With the installer that happens once, at install time; the installed app opens without warnings.
+
+The Windows app is a desktop app: closing its window stops everything, including running encodes. The pipx and source installs open in your browser at <http://localhost:8765>; `formatnt --port 9000 --no-browser` changes the port or skips opening the browser, and `pip install "formatnt[desktop]"` adds a `formatnt-desktop` command for the native window. Either way it only listens on your own machine.
 
 ---
 
@@ -91,12 +94,12 @@ cd web && npm run build                          # type-check + production build
 ```bash
 venv\Scripts\pip install -r requirements-desktop.txt pyinstaller
 venv\Scripts\python -m formatnt.desktop           # the desktop window, from source
-venv\Scripts\pyinstaller --noconfirm packaging/formatnt.spec   # dist/formatnt.exe (needs the UI built first)
+venv\Scripts\pyinstaller --noconfirm packaging/formatnt.spec   # dist/formatnt/formatnt.exe (needs the UI built first)
 ```
 
 ### Releasing
 
-Bump `__version__` in `formatnt/__init__.py`, then `git tag v1.x.y && git push --tags`. The [Release workflow](.github/workflows/release.yml) builds the UI, the wheel, a one-file, windowed `formatnt.exe` ([packaging/formatnt.spec](packaging/formatnt.spec)) and the portable zip with FFmpeg, and attaches them to a GitHub release. CI runs the tests and the UI build on every push.
+Bump `__version__` in `formatnt/__init__.py`, then `git tag v1.x.y && git push --tags`. The [Release workflow](.github/workflows/release.yml) builds the UI, the wheel, a one-folder, windowed `formatnt.exe` ([packaging/formatnt.spec](packaging/formatnt.spec), with a PyInstaller bootloader compiled from source to keep antivirus false positives down), then the portable zip and the per-user installer ([packaging/installer.iss](packaging/installer.iss), Inno Setup), both with FFmpeg, and attaches them to a GitHub release. CI runs the tests and the UI build on every push.
 
 - API docs: <http://localhost:8765/docs> (OpenAPI, auto-generated)
 - Data (settings, presets, 7-day upload workspace): `%APPDATA%\formatnt` (override with `FORMATNT_DATA_DIR`)

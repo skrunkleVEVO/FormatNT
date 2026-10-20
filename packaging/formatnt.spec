@@ -1,7 +1,10 @@
-# PyInstaller spec for the one-file, windowed formatnt.exe.
+# PyInstaller spec for the windowed formatnt.exe, as a one-folder app (formatnt.exe + _internal/).
 #   cd web && npm run build && cd ..
 #   pip install -r requirements-desktop.txt pyinstaller
-#   pyinstaller --noconfirm packaging/formatnt.spec        ->  dist/formatnt.exe
+#   pyinstaller --noconfirm packaging/formatnt.spec        ->  dist/formatnt/formatnt.exe
+#
+# Not one-file on purpose: a one-file exe unpacks ~90 MB to %TEMP% on every launch (slow, and antivirus rescans it
+# every time), and its self-extracting bootloader is what antivirus heuristics flag most. One-folder starts at once.
 
 import os
 import sys
@@ -61,14 +64,14 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name="formatnt",
     console=False,  # windowed: no console window, ever
     icon=os.path.join(ROOT, "assets", "icon.ico"),
     version=version_info,
     upx=False,  # UPX barely shrinks this and makes antivirus false positives far more likely
     strip=False,
-    runtime_tmpdir=None,
 )
+
+coll = COLLECT(exe, a.binaries, a.datas, name="formatnt", upx=False, strip=False)

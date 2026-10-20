@@ -1,8 +1,8 @@
 name: Release
 
 # Push a tag like v1.0.0 to build and publish:
-#   formatnt-<ver>-windows-x64.zip   portable desktop app (formatnt.exe) + FFmpeg, unzip and run
-#   formatnt.exe                     the desktop app alone (uses an FFmpeg you already have)
+#   formatnt-<ver>-setup.exe         installer: per-user, no admin, Start menu shortcut, FFmpeg included (recommended)
+#   formatnt-<ver>-windows-x64.zip   the same app portable: unzip and run formatnt\formatnt.exe
 #   formatnt-<ver>-py3-none-any.whl  pipx install <url> on any OS
 on:
   push:
@@ -29,35 +29,46 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install build tools
-        run: pip install -r requirements-desktop.txt pyinstaller build
+        run: pip install -r requirements-desktop.txt build
+      # PyInstaller's prebuilt launcher is shared by countless apps, malware included, so antivirus heuristics flag it.
+      # Compiling our own from source gives formatnt.exe a launcher nobody else has.
+      - name: Install PyInstaller with a locally compiled bootloader
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: "1"
+        run: pip install --no-binary pyinstaller pyinstaller
 
       - name: Build wheel
         run: python -m build --wheel --outdir release
 
       - name: Build formatnt.exe
-        run: pyinstaller --noconfirm --distpath release packaging/formatnt.spec
+        run: pyinstaller --noconfirm --distpath build/app packaging/formatnt.spec
 
-      - name: Bundle FFmpeg into the portable zip
+      - name: Bundle FFmpeg, then package the zip and the installer
         shell: pwsh
         run: |
           $ver = (python -c "import formatnt; print(formatnt.__version__)").Trim()
+          $app = "build/app/formatnt"
           Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip ffmpeg-src
           $src = Get-ChildItem ffmpeg-src -Directory | Select-Object -First 1
-          $pkg = "formatnt-$ver-windows-x64"
-          New-Item -ItemType Directory "$pkg/ffmpeg" | Out-Null
-          Copy-Item release/formatnt.exe $pkg
-          Copy-Item "$($src.FullName)/bin/ffmpeg.exe", "$($src.FullName)/bin/ffprobe.exe", "$($src.FullName)/LICENSE" "$pkg/ffmpeg"
+          New-Item -ItemType Directory "$app/ffmpeg" | Out-Null
+          Copy-Item "$($src.FullName)/bin/ffmpeg.exe", "$($src.FullName)/bin/ffprobe.exe", "$($src.FullName)/LICENSE" "$app/ffmpeg"
           @"
           formatnt $ver
           ============
           Double-click formatnt.exe. It opens in its own window; close the window to quit.
+          Keep it in this folder: formatnt.exe needs the _internal and ffmpeg folders beside it.
           It needs the Microsoft Edge WebView2 Runtime, which Windows 11 and current Windows 10 already have.
 
           FFmpeg (ffmpeg\) is a GPL build from https://www.gyan.dev/ffmpeg/builds/ (source: https://ffmpeg.org).
           Settings and presets live in %APPDATA%\formatnt; output goes to Downloads\formatnt.
-          "@ | Set-Content "$pkg/README.txt" -Encoding utf8
-          Compress-Archive $pkg "release/$pkg.zip"
+          "@ | Set-Content "$app/README.txt" -Encoding utf8
+          Compress-Archive $app "release/formatnt-$ver-windows-x64.zip"
+
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DAppVersion=$ver" "/DSourceDir=$((Resolve-Path $app).Path)" "/DOutputDir=$((Resolve-Path release).Path)" packaging/installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish GitHub release
         shell: pwsh
