@@ -1,8 +1,8 @@
 name: Release
 
 # Push a tag like v1.0.0 to build and publish:
-#   formatnt-<ver>-windows-x64.zip   portable formatnt.exe + FFmpeg, unzip and run
-#   formatnt.exe                     the exe alone (uses an FFmpeg you already have)
+#   formatnt-<ver>-windows-x64.zip   portable desktop app (formatnt.exe) + FFmpeg, unzip and run
+#   formatnt.exe                     the desktop app alone (uses an FFmpeg you already have)
 #   formatnt-<ver>-py3-none-any.whl  pipx install <url> on any OS
 on:
   push:
@@ -29,16 +29,13 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install build tools
-        run: pip install -r requirements.txt pyinstaller build
+        run: pip install -r requirements-desktop.txt pyinstaller build
 
       - name: Build wheel
         run: python -m build --wheel --outdir release
 
       - name: Build formatnt.exe
-        run: >
-          pyinstaller --noconfirm --onefile --name formatnt --icon assets/icon.ico --paths .
-          --add-data "formatnt/web;formatnt/web" --collect-submodules formatnt --collect-all vtracer
-          --distpath release packaging/formatnt_entry.py
+        run: pyinstaller --noconfirm --distpath release packaging/formatnt.spec
 
       - name: Bundle FFmpeg into the portable zip
         shell: pwsh
@@ -54,8 +51,8 @@ jobs:
           @"
           formatnt $ver
           ============
-          Double-click formatnt.exe. It opens in your browser at http://localhost:8765.
-          Keep the console window open while you use it; close it to quit.
+          Double-click formatnt.exe. It opens in its own window; close the window to quit.
+          It needs the Microsoft Edge WebView2 Runtime, which Windows 11 and current Windows 10 already have.
 
           FFmpeg (ffmpeg\) is a GPL build from https://www.gyan.dev/ffmpeg/builds/ (source: https://ffmpeg.org).
           Settings and presets live in %APPDATA%\formatnt; output goes to Downloads\formatnt.

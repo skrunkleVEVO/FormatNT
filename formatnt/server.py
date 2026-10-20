@@ -323,9 +323,17 @@ def reveal_output_dir() -> dict:
     return {"ok": True}
 
 
+def detached(cmd: list[str]) -> None:
+    """Start a program that should outlive formatnt (the desktop app kills its Job Object's processes on exit)."""
+    try:
+        subprocess.Popen(cmd, creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB)
+    except OSError:  # in a job that doesn't allow breakaway
+        subprocess.Popen(cmd)
+
+
 def _reveal(p: Path, select: bool = True) -> None:
     if sys.platform == "win32":
-        subprocess.Popen(["explorer", f"/select,{p}"] if select else ["explorer", str(p)])
+        detached(["explorer", f"/select,{p}"] if select else ["explorer", str(p)])
     elif sys.platform == "darwin":
         subprocess.Popen(["open", "-R", str(p)] if select else ["open", str(p)])
     else:

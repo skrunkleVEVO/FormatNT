@@ -9,11 +9,11 @@
 
 | Way | Steps | Needs |
 | --- | --- | --- |
-| **Portable (Windows)** | Download `formatnt-…-windows-x64.zip` from [Releases](https://github.com/skrunkleVEVO/FormatNT/releases/latest), unzip, double-click `formatnt.exe`. | Nothing, FFmpeg is included |
-| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.0.0/formatnt-1.0.0-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
+| **Portable (Windows)** | Download `formatnt-…-windows-x64.zip` from [Releases](https://github.com/skrunkleVEVO/FormatNT/releases/latest), unzip, double-click `formatnt.exe`. It opens in its own window. | Nothing, FFmpeg is included (WebView2 ships with Windows 10/11) |
+| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.1.0/formatnt-1.1.0-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
 | **From source (Windows)** | `git clone https://github.com/skrunkleVEVO/FormatNT && cd FormatNT && start.bat` | Python 3.10+, Node 20.19+ (first run builds the UI); offers to install FFmpeg via winget |
 
-The app opens in your browser at <http://localhost:8765> and only listens on your own machine. `formatnt --port 9000 --no-browser` changes the port or skips opening the browser.
+The portable exe is a desktop app: closing its window stops everything, including running encodes. The pipx and source installs open in your browser at <http://localhost:8765>; `formatnt --port 9000 --no-browser` changes the port or skips opening the browser, and `pip install "formatnt[desktop]"` adds a `formatnt-desktop` command for the native window. Either way it only listens on your own machine.
 
 ---
 
@@ -88,9 +88,15 @@ venv\Scripts\python -m pytest                    # 36 tests: planning math + rea
 cd web && npm run build                          # type-check + production build into formatnt/web (served by the API)
 ```
 
+```bash
+venv\Scripts\pip install -r requirements-desktop.txt pyinstaller
+venv\Scripts\python -m formatnt.desktop           # the desktop window, from source
+venv\Scripts\pyinstaller --noconfirm packaging/formatnt.spec   # dist/formatnt.exe (needs the UI built first)
+```
+
 ### Releasing
 
-Bump `__version__` in `formatnt/__init__.py`, then `git tag v1.x.y && git push --tags`. The [Release workflow](.github/workflows/release.yml) builds the UI, the wheel, a one-file `formatnt.exe` (PyInstaller) and the portable zip with FFmpeg, and attaches them to a GitHub release. CI runs the tests and the UI build on every push.
+Bump `__version__` in `formatnt/__init__.py`, then `git tag v1.x.y && git push --tags`. The [Release workflow](.github/workflows/release.yml) builds the UI, the wheel, a one-file, windowed `formatnt.exe` ([packaging/formatnt.spec](packaging/formatnt.spec)) and the portable zip with FFmpeg, and attaches them to a GitHub release. CI runs the tests and the UI build on every push.
 
 - API docs: <http://localhost:8765/docs> (OpenAPI, auto-generated)
 - Data (settings, presets, 7-day upload workspace): `%APPDATA%\formatnt` (override with `FORMATNT_DATA_DIR`)

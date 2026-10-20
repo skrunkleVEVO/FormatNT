@@ -19,9 +19,13 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
+desktop = ["pywebview>=5.4"]  # formatnt-desktop: the UI in a native window
 
 [project.scripts]
 formatnt = "formatnt.__main__:main"
+
+[project.gui-scripts]
+formatnt-desktop = "formatnt.desktop:main"
 
 [tool.setuptools]
 packages = ["formatnt"]
