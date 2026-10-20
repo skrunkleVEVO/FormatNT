@@ -2,8 +2,8 @@ import { AlertTriangle, AudioLines, ClipboardPaste, Download, Film, Link2, ListV
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { URL_RE } from "../components/Files";
-import { Card, Check, Chips, Segmented, Toggle } from "../components/ui";
-import { duration } from "../format";
+import { Card, Check, Chips, Paged, Segmented, Tabs, Toggle, useTabs } from "../components/ui";
+import { cx, duration } from "../format";
 import { useStore } from "../store";
 import type { MediaMeta } from "../types";
 
@@ -32,6 +32,7 @@ export default function Downloader() {
   const [metaTags, setMetaTags] = useState(true);
   const [chapters, setChapters] = useState(true);
   const [sponsor, setSponsor] = useState(false);
+  const { tab, setTab, tabs } = useTabs([{ value: "format", label: "Format" }, { value: "extras", label: "Extras" }]);
 
   const inspect = async (u: string) => {
     u = u.trim();
@@ -85,9 +86,23 @@ export default function Downloader() {
   const n = meta?.type === "playlist" ? picked.size : 1;
   const lossless = audioFmt === "flac" || audioFmt === "wav";
   const subLangs = [...(meta?.subtitles ?? []), ...(meta?.auto_subtitles?.length ? ["auto"] : [])];
+  const playlist = meta?.type === "playlist";
+
+  const badges = meta && (
+    <div className="row wrap" style={{ gap: 6 }}>
+      {meta.uploader && <span className="badge"><User size={11} />{meta.uploader}</span>}
+      {meta.extractor && <span className="badge"><Globe size={11} />{meta.extractor}</span>}
+      {playlist && <span className="badge accent"><ListVideo size={11} />{meta.entries!.length} items</span>}
+      {maxH && <span className="badge accent">up to {H_LABEL[HEIGHTS.find((h) => h <= maxH) ?? 360] ?? `${maxH}p`}</span>}
+      {meta.best_audio_kbps ? <span className="badge">{meta.best_audio_kbps} kbps audio</span> : null}
+      {!!meta.chapters && <span className="badge"><BookOpen size={11} />{meta.chapters} chapters</span>}
+      {!!subLangs.length && <span className="badge"><Captions size={11} />{meta.subtitles?.length ? `${meta.subtitles.length} subtitle langs` : "auto captions"}</span>}
+      {meta.is_live && <span className="badge err">LIVE</span>}
+    </div>
+  );
 
   return (
-    <div className="stack">
+    <div className="page rows">
       <div className="input-wrap">
         <Link2 size={19} />
         <input
@@ -103,55 +118,44 @@ export default function Downloader() {
         </div>
       </div>
 
-      {error && <div className="notice err"><AlertTriangle size={15} /><span>{error}</span></div>}
+      {error && <div className="notice err"><AlertTriangle size={15} /><span className="clamp-2">{error}</span></div>}
 
-      {!meta && !loading && !error && (
-        <div className="card empty" style={{ padding: 60 }}>
-          <Download size={34} />
-          <b>Paste a link to get started</b>
-          <span>Metadata, formats and playlist items load automatically. You can also drop a link anywhere in the app.</span>
-        </div>
-      )}
-      {loading && (
-        <div className="card media-card">
-          <div className="media-thumb" style={{ background: "var(--surface-3)" }} />
-          <div className="stack-sm"><div className="bar indeterminate"><i /></div><span className="muted">Reading media info…</span></div>
+      {!meta && (
+        <div className="card fill">
+          {loading ? (
+            <div className="empty grow"><div className="bar indeterminate" style={{ width: 260 }}><i /></div><span className="muted">Reading media info…</span></div>
+          ) : (
+            <div className="empty grow">
+              <Download size={34} />
+              <b>Paste a link to get started</b>
+              <span>Metadata, formats and playlist items load automatically. You can also drop a link anywhere in the app.</span>
+            </div>
+          )}
         </div>
       )}
 
       {meta && (
-        <div className="grid cols-main">
-          <div className="stack">
-            <div className="card media-card">
-              <div className="media-thumb">
-                {meta.thumbnail && <img src={meta.thumbnail} alt="" referrerPolicy="no-referrer" />}
-                {meta.duration ? <span className="dur">{duration(meta.duration)}</span> : null}
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <h2 className="media-title">{meta.title}</h2>
-                <div className="row wrap" style={{ gap: 6 }}>
-                  {meta.uploader && <span className="badge"><User size={11} />{meta.uploader}</span>}
-                  {meta.extractor && <span className="badge"><Globe size={11} />{meta.extractor}</span>}
-                  {meta.type === "playlist" && <span className="badge accent"><ListVideo size={11} />{meta.entries!.length} items</span>}
-                  {maxH && <span className="badge accent">up to {H_LABEL[HEIGHTS.find((h) => h <= maxH) ?? 360] ?? `${maxH}p`}</span>}
-                  {meta.best_audio_kbps ? <span className="badge">{meta.best_audio_kbps} kbps audio</span> : null}
-                  {!!meta.chapters && <span className="badge"><BookOpen size={11} />{meta.chapters} chapters</span>}
-                  {!!subLangs.length && <span className="badge"><Captions size={11} />{meta.subtitles?.length ? `${meta.subtitles.length} subtitle langs` : "auto captions"}</span>}
-                  {meta.is_live && <span className="badge err">LIVE</span>}
+        <div className="page cols">
+          <div className="col">
+            {playlist ? (
+              <>
+                <div className="card media-card">
+                  <div className="media-thumb">
+                    {meta.thumbnail && <img src={meta.thumbnail} alt="" referrerPolicy="no-referrer" />}
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <h2 className="media-title clamp-2">{meta.title}</h2>
+                    {badges}
+                  </div>
                 </div>
-              </div>
-            </div>
-
-            {meta.type === "playlist" && (
-              <Card pad={false} title="Playlist items" sub={`${picked.size} of ${meta.entries!.length} selected`} end={
-                <>
-                  <button className="btn sm ghost" onClick={() => setPicked(new Set(meta.entries!.map((_, i) => i)))}>All</button>
-                  <button className="btn sm ghost" onClick={() => setPicked(new Set())}>None</button>
-                </>
-              }>
-                <div className="playlist">
-                  {meta.entries!.map((e, i) => (
-                    <div key={e.id ?? i} className="pl-item" onClick={() => {
+                <Card fill pad={false} title="Playlist items" sub={`${picked.size} of ${meta.entries!.length} selected`} end={
+                  <>
+                    <button className="btn sm ghost" onClick={() => setPicked(new Set(meta.entries!.map((_, i) => i)))}>All</button>
+                    <button className="btn sm ghost" onClick={() => setPicked(new Set())}>None</button>
+                  </>
+                }>
+                  <Paged items={meta.entries!} rowH={56} noun="items" render={(e, i) => (
+                    <div key={e.id ?? i} className={cx("pl-item", picked.has(i) && "sel")} onClick={() => {
                       const next = new Set(picked);
                       next.has(i) ? next.delete(i) : next.add(i);
                       setPicked(next);
@@ -162,65 +166,80 @@ export default function Downloader() {
                       <span className="t" title={e.title}>{e.title}</span>
                       <span className="mono faint">{duration(e.duration)}</span>
                     </div>
-                  ))}
+                  )} />
+                </Card>
+              </>
+            ) : (
+              <div className="card fill media-hero">
+                <div className="media-hero-img">
+                  {meta.thumbnail && <img src={meta.thumbnail} alt="" referrerPolicy="no-referrer" />}
+                  {meta.duration ? <span className="dur">{duration(meta.duration)}</span> : null}
                 </div>
-              </Card>
+                <div className="card-pad stack-sm" style={{ paddingTop: 14 }}>
+                  <h2 className="media-title clamp-2" style={{ margin: 0 }}>{meta.title}</h2>
+                  {badges}
+                </div>
+              </div>
             )}
           </div>
 
-          <div className="stack">
-            <Card title="Download options">
-              <div className="stack">
-                <Segmented block value={mode} onChange={setMode} options={[
-                  { value: "video", label: "Video", icon: Film }, { value: "audio", label: "Audio only", icon: AudioLines },
-                ]} />
-                {mode === "video" ? (
-                  <>
-                    <div className="field">
-                      <label>Max quality</label>
-                      <Chips value={height} onChange={setHeight} options={[
-                        { value: null, label: "Best" },
-                        ...HEIGHTS.map((h) => ({ value: h as number | null, label: H_LABEL[h], disabled: !!maxH && h > maxH && meta.type === "video" })),
-                      ]} />
-                    </div>
-                    <div className="field">
-                      <label>Container</label>
-                      <Segmented block value={container} onChange={setContainer} options={[
-                        { value: "mp4", label: "MP4" }, { value: "mkv", label: "MKV" }, { value: "webm", label: "WebM" },
-                      ]} />
-                    </div>
-                    {container === "mp4" && (
-                      <Toggle checked={compat} onChange={setCompat} title="Max compatibility" sub="Prefer H.264 + AAC so it plays everywhere (may cap at 1080p on some sites)" />
-                    )}
-                    <Toggle checked={subs} onChange={setSubs} title="Subtitles" sub="Download & embed subtitles (incl. auto-captions)" />
-                    {subs && (
+          <div className="col">
+            <Card fill tabs={<Tabs value={tab} onChange={setTab} tabs={tabs} />}>
+              {tab === "format" && (
+                <div className="stack">
+                  <Segmented block value={mode} onChange={setMode} options={[
+                    { value: "video", label: "Video", icon: Film }, { value: "audio", label: "Audio only", icon: AudioLines },
+                  ]} />
+                  {mode === "video" ? (
+                    <>
                       <div className="field">
-                        <label>Languages</label>
-                        <input className="input mono" value={langs} onChange={(e) => setLangs(e.target.value)} placeholder="en.*, de, ja" />
+                        <label>Max quality</label>
+                        <Chips value={height} onChange={setHeight} options={[
+                          { value: null, label: "Best" },
+                          ...HEIGHTS.map((h) => ({ value: h as number | null, label: H_LABEL[h], disabled: !!maxH && h > maxH && meta.type === "video" })),
+                        ]} />
                       </div>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <div className="field">
-                      <label>Format</label>
-                      <Segmented block value={audioFmt} onChange={setAudioFmt} options={AUDIO_FORMATS.map((f) => ({ value: f, label: f.toUpperCase() }))} />
-                    </div>
-                    {!lossless && (
                       <div className="field">
-                        <label>Bitrate</label>
-                        <Chips value={kbps} onChange={setKbps} options={[128, 192, 256, 320].map((k) => ({ value: k, label: `${k} kbps` }))} />
+                        <label>Container</label>
+                        <Segmented block value={container} onChange={setContainer} options={[
+                          { value: "mp4", label: "MP4" }, { value: "mkv", label: "MKV" }, { value: "webm", label: "WebM" },
+                        ]} />
                       </div>
-                    )}
-                    {lossless && <span className="hint">Lossless output can't add quality the source didn't have - it avoids a second lossy pass.</span>}
-                  </>
-                )}
-                <div className="divider" />
-                <Toggle checked={thumb} onChange={setThumb} title="Embed thumbnail" sub="Cover art in the file" />
-                <Toggle checked={metaTags} onChange={setMetaTags} title="Embed metadata" sub="Title, artist, date, description" />
-                <Toggle checked={chapters} onChange={setChapters} title="Embed chapters" />
-                <Toggle checked={sponsor} onChange={setSponsor} title="SponsorBlock" sub="Cut sponsor, intro & outro segments (YouTube)" />
-              </div>
+                      {container === "mp4" && (
+                        <Toggle checked={compat} onChange={setCompat} title="Max compatibility" sub="Prefer H.264 + AAC so it plays everywhere" />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="field">
+                        <label>Format</label>
+                        <Segmented block value={audioFmt} onChange={setAudioFmt} options={AUDIO_FORMATS.map((f) => ({ value: f, label: f.toUpperCase() }))} />
+                      </div>
+                      {!lossless && (
+                        <div className="field">
+                          <label>Bitrate</label>
+                          <Chips value={kbps} onChange={setKbps} options={[128, 192, 256, 320].map((k) => ({ value: k, label: `${k} kbps` }))} />
+                        </div>
+                      )}
+                      {lossless && <span className="hint">Lossless output can't add quality the source didn't have - it avoids a second lossy pass.</span>}
+                    </>
+                  )}
+                </div>
+              )}
+              {tab === "extras" && (
+                <div className="stack">
+                  {mode === "video" && (
+                    <div className="row" style={{ alignItems: "center" }}>
+                      <div className="grow"><Toggle checked={subs} onChange={setSubs} title="Subtitles" sub="Embed subtitles & captions" /></div>
+                      {subs && <input className="input mono" style={{ width: 120 }} value={langs} onChange={(e) => setLangs(e.target.value)} placeholder="en.*, de" title="Subtitle languages" />}
+                    </div>
+                  )}
+                  <Toggle checked={thumb} onChange={setThumb} title="Embed thumbnail" sub="Cover art in the file" />
+                  <Toggle checked={metaTags} onChange={setMetaTags} title="Embed metadata" sub="Title, artist, date, description" />
+                  <Toggle checked={chapters} onChange={setChapters} title="Embed chapters" />
+                  <Toggle checked={sponsor} onChange={setSponsor} title="SponsorBlock" sub="Cut sponsor, intro & outro segments (YouTube)" />
+                </div>
+              )}
             </Card>
             <button className="btn primary lg block" disabled={!n} onClick={start}>
               <Download size={17} />

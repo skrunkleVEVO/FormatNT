@@ -1,5 +1,6 @@
 import { Link2, Link2Off, Save } from "lucide-react";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../api";
 import { Chips, Segmented, Toggle } from "../components/ui";
 import { useStore } from "../store";
@@ -144,7 +145,7 @@ export function SavePresetButton({ spec, kind }: { spec: ProcessSpec; kind: Kind
   return (
     <>
       <button className="btn" onClick={() => setOpen(true)}><Save size={15} />Save as preset</button>
-      {open && (
+      {open && createPortal(
         <>
           <div className="overlay" onClick={() => setOpen(false)} />
           <div className="modal">
@@ -166,7 +167,8 @@ export function SavePresetButton({ spec, kind }: { spec: ProcessSpec; kind: Kind
               </div>
             </div>
           </div>
-        </>
+        </>,
+        document.body,
       )}
     </>
   );

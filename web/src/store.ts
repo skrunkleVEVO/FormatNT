@@ -139,7 +139,7 @@ export const useStore = create<State>((set, get) => ({
 
   toast: (t) => {
     const id = ++toastId;
-    set((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }));
+    set((s) => ({ toasts: [...s.toasts.slice(-2), { ...t, id }] }));
     setTimeout(() => get().dismiss(id), t.tone === "err" ? 9000 : 5000);
   },
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

@@ -1,6 +1,6 @@
 import {
-  AppWindow, Archive, AudioLines, Clapperboard, Disc3, Film, Globe, Image, Mail, MessageCircle, Mic, Minimize2,
-  Repeat, Smartphone, Sparkles, type LucideIcon,
+  AppWindow, Archive, AudioLines, ChevronLeft, ChevronRight, Clapperboard, Disc3, Film, Globe, Image, Mail, MessageCircle,
+  Mic, Minimize2, Repeat, Smartphone, Sparkles, type LucideIcon,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
@@ -113,20 +113,100 @@ export function Progress({ value, status, indeterminate }: { value: number; stat
 
 export const Kbd = ({ children }: { children: ReactNode }) => <span className="kbd">{children}</span>;
 
-export function Card({ title, sub, end, children, pad = true, className }: {
-  title?: ReactNode; sub?: ReactNode; end?: ReactNode; children: ReactNode; pad?: boolean; className?: string;
+/** `fill` stretches the card to the space its column leaves; `tabs` replaces the title; `foot` is pinned to the bottom. */
+export function Card({ title, sub, end, tabs, foot, children, pad = true, fill, className }: {
+  title?: ReactNode; sub?: ReactNode; end?: ReactNode; tabs?: ReactNode; foot?: ReactNode; children: ReactNode;
+  pad?: boolean; fill?: boolean; className?: string;
 }) {
   return (
-    <section className={cx("card", className)}>
-      {title && (
-        <header className="card-head">
-          <h3>{title}</h3>
+    <section className={cx("card", fill && "fill", className)}>
+      {(title || tabs) && (
+        <header className={cx("card-head", !!tabs && "has-tabs")}>
+          {tabs ?? <h3>{title}</h3>}
           {sub && <span className="sub">{sub}</span>}
           {end && <div className="end">{end}</div>}
         </header>
       )}
-      <div className={cx(pad && "card-pad")}>{children}</div>
+      <div className={cx("card-body", pad && "card-pad")}>{children}</div>
+      {foot && <footer className="card-foot">{foot}</footer>}
     </section>
+  );
+}
+
+export interface TabDef<T extends string> { value: T; label: ReactNode; icon?: LucideIcon; hidden?: boolean }
+
+/** Tab state that falls back to the first visible tab when the current one gets hidden. */
+export function useTabs<T extends string>(all: TabDef<T>[]) {
+  const tabs = all.filter((t) => !t.hidden);
+  const [tab, setTab] = useState<T>(tabs[0].value);
+  return { tab: tabs.some((t) => t.value === tab) ? tab : tabs[0].value, setTab, tabs };
+}
+
+export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: TabDef<T>[] }) {
+  return (
+    <div className="tabs" role="tablist">
+      {tabs.map((t) => (
+        <button key={t.value} type="button" role="tab" aria-selected={t.value === value}
+          className={cx("tab", t.value === value && "on")} onClick={() => onChange(t.value)}>
+          {t.icon && <t.icon size={14} />}
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Live client size of an element, so lists can fit their rows to the space they get. */
+export function useSize<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setSize((s) => (s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight }));
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, size] as const;
+}
+
+/**
+ * Shows as many fixed-height rows as fit (a grid when `minCol` is set) and pages through the rest
+ * with buttons or the mouse wheel - nothing in the app scrolls.
+ */
+export function Paged<T>({ items, rowH, minCol = 0, gap = 0, render, empty, noun = "items" }: {
+  items: T[]; rowH: number; minCol?: number; gap?: number; render: (item: T, index: number) => ReactNode;
+  empty?: ReactNode; noun?: string;
+}) {
+  const [ref, { w, h }] = useSize<HTMLDivElement>();
+  const [page, setPage] = useState(0);
+  const lastWheel = useRef(0);
+  const cols = minCol ? Math.max(1, Math.floor((w + gap) / (minCol + gap))) : 1;
+  const per = cols * Math.max(1, Math.floor((h + gap) / (rowH + gap)));
+  const pages = Math.max(1, Math.ceil(items.length / per));
+  const p = Math.min(page, pages - 1);
+  const flip = (d: number) => setPage(Math.max(0, Math.min(pages - 1, p + d)));
+  return (
+    <div className="paged">
+      <div ref={ref} className="paged-body" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: rowH, gap }}
+        onWheel={(e) => {
+          if (pages < 2 || Math.abs(e.deltaY) < 2 || Date.now() - lastWheel.current < 300) return;
+          lastWheel.current = Date.now();
+          flip(Math.sign(e.deltaY));
+        }}>
+        {items.length ? items.slice(p * per, (p + 1) * per).map((it, i) => render(it, p * per + i)) : <div className="paged-empty">{empty}</div>}
+      </div>
+      {pages > 1 && (
+        <div className="pager">
+          <span className="faint">{p * per + 1}–{Math.min(items.length, (p + 1) * per)} of {items.length} {noun}</span>
+          <button className="icon-btn" disabled={p === 0} onClick={() => flip(-1)} title="Previous page"><ChevronLeft size={16} /></button>
+          <span className="mono">{p + 1} / {pages}</span>
+          <button className="icon-btn" disabled={p >= pages - 1} onClick={() => flip(1)} title="Next page"><ChevronRight size={16} /></button>
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -163,7 +163,8 @@ def _run() -> None:
     sock = _bind()
     url = f"http://127.0.0.1:{sock.getsockname()[1]}"
     window = webview.create_window(
-        f"{APP_NAME} {__version__}", html=SPLASH, width=1280, height=820, min_size=(900, 600),
+        # The UI is laid out to fit the window without scrolling down to a 1100x700 viewport (see .shell in styles.css).
+        f"{APP_NAME} {__version__}", html=SPLASH, width=1320, height=860, min_size=(1120, 760),
         background_color=BACKGROUND, text_select=True,
     )
     started: dict = {}

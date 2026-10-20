@@ -68,8 +68,8 @@ export default function App() {
             <PageView />
           </div>
         </div>
+        {queueOpen && <QueueDock />}
       </main>
-      {queueOpen && <QueueDock />}
       {paletteOpen && <CommandPalette />}
       <GlobalDrop />
       <Toasts />

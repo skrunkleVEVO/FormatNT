@@ -1,9 +1,9 @@
-import { AudioLines, Film, Image as ImageIcon, Link2, Loader2, Trash2, Upload } from "lucide-react";
+import { AudioLines, Film, Image as ImageIcon, Link2, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { bytes, cx, duration, modKey } from "../format";
 import { useStore } from "../store";
 import type { Kind, WorkFile } from "../types";
-import { Check, FileThumb, Kbd, Progress } from "./ui";
+import { Card, Check, FileThumb, Kbd, Paged, Progress } from "./ui";
 
 export const URL_RE = /^https?:\/\/\S+$/i;
 
@@ -40,14 +40,13 @@ export function useDropHandler() {
   };
 }
 
-export function DropZone({ compact, accept }: { compact?: boolean; accept?: Kind[] }) {
+export function DropZone() {
   const [over, setOver] = useState(false);
   const onDrop = useDropHandler();
   const depth = useRef(0);
-  const what = accept ? accept.map((k) => k).join(", ") : "videos, audio, images or a link";
   return (
     <div
-      className={cx("drop", compact && "compact", over && "over")}
+      className={cx("drop", over && "over")}
       onClick={openFilePicker}
       onDragEnter={(e) => { e.preventDefault(); e.stopPropagation(); depth.current++; setOver(true); }}
       onDragLeave={(e) => { e.stopPropagation(); if (--depth.current <= 0) setOver(false); }}
@@ -60,29 +59,19 @@ export function DropZone({ compact, accept }: { compact?: boolean; accept?: Kind
         onDrop(e.dataTransfer);
       }}
     >
-      <div className="drop-orb"><Upload size={compact ? 18 : 28} /></div>
-      {compact ? (
-        <>
-          <div>
-            <h2>Drop {what}</h2>
-            <p className="hint">or click to browse · <Kbd>{modKey} U</Kbd></p>
-          </div>
-          <span />
-        </>
-      ) : (
-        <>
-          <div>
-            <h2>{over ? "Release to add" : "Drop files or paste a link"}</h2>
-            <p>formatnt detects what you give it and suggests what to do next.</p>
-          </div>
-          <div className="drop-types">
-            <span><Film size={13} /> Video</span>
-            <span><AudioLines size={13} /> Audio</span>
-            <span><ImageIcon size={13} /> Image</span>
-            <span><Link2 size={13} /> URL · <Kbd>{modKey} V</Kbd></span>
-          </div>
-        </>
-      )}
+      <div className="drop-head">
+        <div className="drop-orb"><Upload size={22} /></div>
+        <div>
+          <h2>{over ? "Release to add" : "Drop files or paste a link"}</h2>
+          <p>formatnt detects what you give it and suggests what to do next.</p>
+        </div>
+      </div>
+      <div className="drop-types">
+        <span><Film size={13} /> Video</span>
+        <span><AudioLines size={13} /> Audio</span>
+        <span><ImageIcon size={13} /> Image</span>
+        <span><Link2 size={13} /> URL · <Kbd>{modKey} V</Kbd></span>
+      </div>
     </div>
   );
 }
@@ -137,7 +126,9 @@ export function fileMeta(f: WorkFile): string[] {
   return m;
 }
 
-/** Workspace file list with multi-select. `kinds` filters what's shown; `single` = radio behaviour. */
+const FILE_ROW = 52;
+
+/** Workspace file list with multi-select, paged to fit its card. `kinds` filters what's shown; `single` = radio behaviour. */
 export function FileList({ kinds, single, value, onPick, empty }: {
   kinds?: Kind[]; single?: boolean; value?: string | null; onPick?: (id: string) => void; empty?: string;
 }) {
@@ -146,33 +137,38 @@ export function FileList({ kinds, single, value, onPick, empty }: {
   const sel = (id: string) => (single ? value === id : selected.includes(id));
   const allOn = shown.length > 0 && shown.every((f) => selected.includes(f.id));
   return (
-    <div className="card">
-      <header className="card-head">
-        <h3>{single ? "Source" : "Files"}</h3>
-        <span className="sub">{shown.length} in workspace{!single && ` · ${shown.filter((f) => selected.includes(f.id)).length} selected`}</span>
-        {!single && shown.length > 1 && (
-          <div className="end">
+    <Card fill pad={false} title={single ? "Source" : "Files"}
+      sub={`${shown.length}${single ? "" : ` · ${shown.filter((f) => selected.includes(f.id)).length} selected`}`}
+      end={
+        <>
+          {!single && shown.length > 1 && (
             <button className="btn sm ghost" onClick={() => selectAll(allOn ? selected.filter((id) => !shown.some((f) => f.id === id)) : [...new Set([...selected, ...shown.map((f) => f.id)])])}>
               {allOn ? "Deselect all" : "Select all"}
             </button>
+          )}
+          <button className="btn sm" onClick={openFilePicker} title={`Add files (${modKey}+U)`}><Plus size={14} />Add</button>
+        </>
+      }>
+      {uploads.map((u) => (
+        <div className="upload-row" key={u.key}>
+          <Loader2 size={16} className="spin accent" />
+          <div style={{ minWidth: 0 }}>
+            <div className="name" style={{ fontSize: 13 }}>Uploading {u.name}</div>
+            <div style={{ marginTop: 6 }}><Progress value={u.progress} status="running" /></div>
           </div>
-        )}
-      </header>
-      <div className="files">
-        {uploads.map((u) => (
-          <div className="upload-row" key={u.key}>
-            <Loader2 size={16} className="spin accent" />
-            <div>
-              <div style={{ fontSize: 13 }}>Uploading {u.name}</div>
-              <div style={{ marginTop: 6 }}><Progress value={u.progress} status="running" /></div>
-            </div>
-            <span className="mono faint">{Math.round(u.progress * 100)}%</span>
+          <span className="mono faint">{Math.round(u.progress * 100)}%</span>
+        </div>
+      ))}
+      <Paged items={shown} rowH={FILE_ROW} noun="files"
+        empty={
+          <div className="empty">
+            <Upload size={26} />
+            <span>{empty ?? "No files yet."}</span>
+            <span className="hint">Drop files anywhere, or <Kbd>{modKey} U</Kbd></span>
           </div>
-        ))}
-        {!shown.length && !uploads.length && <div className="empty"><span>{empty ?? "No files yet - drop some in."}</span></div>}
-        {shown.map((f) => (
-          <div key={f.id} className={cx("file", sel(f.id) && "sel")}
-            onClick={() => (single ? onPick?.(f.id) : toggleSelect(f.id))}>
+        }
+        render={(f) => (
+          <div key={f.id} className={cx("file", sel(f.id) && "sel")} onClick={() => (single ? onPick?.(f.id) : toggleSelect(f.id))}>
             {single ? <span className={cx("check", sel(f.id) && "on")} style={{ borderRadius: 99 }} /> : <Check on={sel(f.id)} />}
             <FileThumb file={f} />
             <div style={{ minWidth: 0 }}>
@@ -185,8 +181,8 @@ export function FileList({ kinds, single, value, onPick, empty }: {
               </button>
             </div>
           </div>
-        ))}
-      </div>
-    </div>
+        )}
+      />
+    </Card>
   );
 }

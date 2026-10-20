@@ -1,8 +1,8 @@
 import { Ban, FolderOpen, ListChecks, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
-import { JobCard } from "../components/Jobs";
-import { Segmented } from "../components/ui";
+import { JOB_ROW, JobCard } from "../components/Jobs";
+import { Card, Paged, Segmented } from "../components/ui";
 import { bytes, duration } from "../format";
 import { isActive, sortedJobs, useStore } from "../store";
 
@@ -21,7 +21,7 @@ export default function Queue() {
   const etaMax = Math.max(0, ...running.map((j) => j.eta ?? 0));
 
   return (
-    <div className="stack">
+    <div className="page rows">
       <div className="stats">
         <div className="stat"><div className="k">Running</div><div className="v">{running.length}<small>/ {settings?.max_workers ?? "–"} workers</small></div></div>
         <div className="stat"><div className="k">Queued</div><div className="v">{active.length - running.length}</div></div>
@@ -31,7 +31,7 @@ export default function Queue() {
         <div className="stat"><div className="k">Longest ETA</div><div className="v">{etaMax ? duration(etaMax) : "–"}</div></div>
       </div>
 
-      <div className="row between wrap">
+      <div className="row between">
         <Segmented value={filter} onChange={setFilter} options={[
           { value: "all", label: `All ${all.length}` },
           { value: "active", label: `Active ${count("active")}` },
@@ -45,17 +45,16 @@ export default function Queue() {
         </div>
       </div>
 
-      <div className="card job-table">
-        {!list.length ? (
-          <div className="empty">
-            <ListChecks size={34} />
-            <b>{filter === "all" ? "The queue is empty" : `No ${filter} jobs`}</b>
-            <span>Downloads, conversions and exports run here in the background - {settings?.max_workers ?? 2} at a time.</span>
-          </div>
-        ) : (
-          list.map((j) => <JobCard key={j.id} job={j} />)
-        )}
-      </div>
+      <Card fill pad={false} className="job-table">
+        <Paged items={list} rowH={JOB_ROW} noun="jobs" render={(j) => <JobCard key={j.id} job={j} />}
+          empty={
+            <div className="empty">
+              <ListChecks size={34} />
+              <b>{filter === "all" ? "The queue is empty" : `No ${filter} jobs`}</b>
+              <span>Downloads, conversions and exports run here in the background - {settings?.max_workers ?? 2} at a time.</span>
+            </div>
+          } />
+      </Card>
     </div>
   );
 }

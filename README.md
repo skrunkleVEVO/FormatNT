@@ -10,7 +10,7 @@
 | Way | Steps | Needs |
 | --- | --- | --- |
 | **Portable (Windows)** | Download `formatnt-…-windows-x64.zip` from [Releases](https://github.com/skrunkleVEVO/FormatNT/releases/latest), unzip, double-click `formatnt.exe`. It opens in its own window. | Nothing, FFmpeg is included (WebView2 ships with Windows 10/11) |
-| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.1.0/formatnt-1.1.0-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
+| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.2.0/formatnt-1.2.0-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
 | **From source (Windows)** | `git clone https://github.com/skrunkleVEVO/FormatNT && cd FormatNT && start.bat` | Python 3.10+, Node 20.19+ (first run builds the UI); offers to install FFmpeg via winget |
 
 The portable exe is a desktop app: closing its window stops everything, including running encodes. The pipx and source installs open in your browser at <http://localhost:8765>; `formatnt --port 9000 --no-browser` changes the port or skips opening the browser, and `pip install "formatnt[desktop]"` adds a `formatnt-desktop` command for the native window. Either way it only listens on your own machine.

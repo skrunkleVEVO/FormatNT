@@ -6,8 +6,8 @@ import { api } from "../api";
 import { cx, modKey } from "../format";
 import { isActive, sortedJobs, useStore } from "../store";
 import type { Page } from "../types";
-import { JobCard } from "./Jobs";
-import { Kbd } from "./ui";
+import { JOB_ROW, JobCard } from "./Jobs";
+import { Kbd, Paged } from "./ui";
 
 export const NAV: { id: Page; label: string; icon: LucideIcon; desc: string }[] = [
   { id: "workspace", label: "Workspace", icon: LayoutGrid, desc: "Drop anything - formatnt figures out the rest" },
@@ -86,31 +86,33 @@ export function QueueDock() {
   const { jobs, set, go } = useStore();
   const list = sortedJobs(jobs);
   const active = list.filter(isActive);
-  const recent = list.filter((j) => !isActive(j)).slice(0, 12);
+  // Active first, then the most recent finished ones.
+  const shown = [...active, ...list.filter((j) => !isActive(j)).slice(0, 30)];
   return (
-    <aside className="dock">
-      <div className="dock-head">
-        <h3>Active queue</h3>
-        <span className="badge">{active.length} active</span>
-        <div style={{ marginLeft: "auto", display: "flex", gap: 2 }}>
-          <button className="icon-btn" title="Open output folder" onClick={() => api.revealOutputDir()}><FolderOpen size={16} /></button>
-          <button className="icon-btn" title="Full queue" onClick={() => go("queue")}><ChevronRight size={16} /></button>
-          <button className="icon-btn" title="Close" onClick={() => set({ queueOpen: false })}><X size={16} /></button>
-        </div>
-      </div>
-      <div className="dock-body">
-        {!list.length && (
-          <div className="empty">
-            <ListChecks size={30} />
-            <b>Nothing queued</b>
-            <span>Jobs you start appear here with live progress.</span>
+    <>
+      <div className="dock-scrim" onClick={() => set({ queueOpen: false })} />
+      <aside className="dock">
+        <div className="dock-head">
+          <h3>Active queue</h3>
+          <span className="badge">{active.length} active</span>
+          <div style={{ marginLeft: "auto", display: "flex", gap: 2 }}>
+            <button className="icon-btn" title="Open output folder" onClick={() => api.revealOutputDir()}><FolderOpen size={16} /></button>
+            <button className="icon-btn" title="Full queue" onClick={() => { set({ queueOpen: false }); go("queue"); }}><ChevronRight size={16} /></button>
+            <button className="icon-btn" title={`Close (${modKey}+J)`} onClick={() => set({ queueOpen: false })}><X size={16} /></button>
           </div>
-        )}
-        {active.map((j) => <JobCard key={j.id} job={j} compact />)}
-        {recent.length > 0 && <div className="section-title" style={{ margin: "10px 4px 2px" }}>Recent</div>}
-        {recent.map((j) => <JobCard key={j.id} job={j} compact />)}
-      </div>
-    </aside>
+        </div>
+        <div className="dock-body">
+          <Paged items={shown} rowH={JOB_ROW} gap={8} noun="jobs" render={(j) => <JobCard key={j.id} job={j} compact />}
+            empty={
+              <div className="empty">
+                <ListChecks size={30} />
+                <b>Nothing queued</b>
+                <span>Jobs you start appear here with live progress.</span>
+              </div>
+            } />
+        </div>
+      </aside>
+    </>
   );
 }
 
@@ -125,11 +127,11 @@ export function Toasts() {
             <Icon size={18} className="ti" />
             <div className="grow">
               <b>{t.title}</b>
-              {t.body && <p>{t.body}</p>}
-              {t.action && (
-                <button className="btn sm act" onClick={() => { t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>
-              )}
+              {t.body && <p title={t.body}>{t.body}</p>}
             </div>
+            {t.action && (
+              <button className="btn sm act" onClick={() => { t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>
+            )}
             <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => dismiss(t.id)}><X size={14} /></button>
           </div>
         );

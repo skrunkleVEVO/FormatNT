@@ -1,8 +1,8 @@
 import { Repeat2, Sliders, Sparkles, Target, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { DropZone, FileList } from "../components/Files";
-import { Card, Chips, PRESET_ICONS, Segmented, Slider, Toggle } from "../components/ui";
+import { FileList } from "../components/Files";
+import { Card, Chips, PRESET_ICONS, Paged, Segmented, Slider, Tabs, Toggle, useTabs } from "../components/ui";
 import { cx } from "../format";
 import { useStore } from "../store";
 import type { Kind, ProcessSpec, VideoCodec } from "../types";
@@ -60,6 +60,12 @@ export default function Converter() {
   const codecs = system?.container_codecs[fmt] ?? [];
   const leadIsVideo = lead?.kind === "video";
   const shownPresets = presets.filter((p) => !kinds.size || kinds.has(p.category) || (kinds.has("video") && p.category === "audio"));
+  const hasRate = (isContainer && leadIsVideo && spec.video_codec !== "prores") || LOSSY_IMAGE.includes(fmt) || (AUDIO.includes(fmt) && !LOSSLESS_AUDIO.includes(fmt));
+  const { tab, setTab, tabs } = useTabs([
+    { value: "format", label: "Format" },
+    { value: "encoding", label: "Encoding" },
+    { value: "picture", label: "Picture", hidden: !lead || lead.kind === "audio" || AUDIO.includes(fmt) },
+  ]);
 
   const groups: { title: string; kind: Kind; formats: string[] }[] = [];
   if (!kinds.size || kinds.has("video")) groups.push({ title: "Video", kind: "video", formats: kinds.has("video") ? ANIMATED : VIDEO });
@@ -79,121 +85,126 @@ export default function Converter() {
   };
 
   return (
-    <div className="grid cols-main">
-      <div className="stack">
-        <Card title="Presets" sub="One-click workflows · yours are saved with ‘Save as preset’">
-          <div className="preset-grid">
-            {shownPresets.map((p) => {
-              const Icon = PRESET_ICONS[p.icon] ?? Sparkles;
-              return (
-                <button key={p.id} className={cx("preset", presetId === p.id && "on")} onClick={() => { setSpec(p.spec); setPresetId(p.id); }}>
-                  <span className="ico"><Icon size={15} /></span>
-                  <div style={{ minWidth: 0 }}>
-                    <b>{p.name}</b>
-                    <span>{p.description}</span>
-                  </div>
-                  {!p.builtin && (
-                    <span className="icon-btn del" role="button" title="Delete preset"
-                      onClick={async (e) => { e.stopPropagation(); await api.deletePreset(p.id); loadPresets(); }}>
-                      <Trash2 size={13} />
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+    <div className="page cols">
+      <div className="col">
+        <Card fill title="Presets" sub="One click · save your own with ‘Save as preset’">
+          <Paged items={shownPresets} rowH={58} minCol={190} gap={8} noun="presets" render={(p) => {
+            const Icon = PRESET_ICONS[p.icon] ?? Sparkles;
+            return (
+              <button key={p.id} className={cx("preset", presetId === p.id && "on")} onClick={() => { setSpec(p.spec); setPresetId(p.id); }}>
+                <span className="ico"><Icon size={15} /></span>
+                <div style={{ minWidth: 0 }}>
+                  <b>{p.name}</b>
+                  <span>{p.description}</span>
+                </div>
+                {!p.builtin && (
+                  <span className="icon-btn del" role="button" title="Delete preset"
+                    onClick={async (e) => { e.stopPropagation(); await api.deletePreset(p.id); loadPresets(); }}>
+                    <Trash2 size={13} />
+                  </span>
+                )}
+              </button>
+            );
+          }} />
         </Card>
-        <DropZone compact />
         <FileList />
       </div>
 
-      <div className="stack">
-        <Card title="Output format" end={<span className="badge accent mono">{fmt.toUpperCase()}</span>}>
-          <div className="stack">
-            {groups.map((g) => (
-              <div key={g.title}>
-                <div className="section-title">{g.title}</div>
-                <div className="formats">
-                  {g.formats.map((f) => (
-                    <button key={g.kind + f} className={cx("fmt", fmt === f && "on")}
-                      disabled={sel.length > 0 && !sel.some((x) => compatible(x.kind, f))}
-                      onClick={() => patch({ format: f, video_codec: "auto" })}>
-                      {f.toUpperCase()}
-                      <small>{g.kind === "video" && f === "webp" ? "animated" : NOTE[f]}</small>
-                    </button>
-                  ))}
+      <div className="col">
+        <Card fill tabs={<Tabs value={tab} onChange={setTab} tabs={tabs} />} end={<span className="badge accent mono">{fmt.toUpperCase()}</span>}>
+          {tab === "format" && (
+            <div className="stack">
+              {groups.map((g) => (
+                <div key={g.title}>
+                  <div className="section-title">{g.title}</div>
+                  <div className="formats">
+                    {g.formats.map((f) => (
+                      <button key={g.kind + f} className={cx("fmt", fmt === f && "on")}
+                        disabled={sel.length > 0 && !sel.some((x) => compatible(x.kind, f))}
+                        onClick={() => patch({ format: f, video_codec: "auto" })}>
+                        {f.toUpperCase()}
+                        <small>{g.kind === "video" && f === "webp" ? "animated" : NOTE[f]}</small>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-            {skipped > 0 && <div className="notice warn">{skipped} selected file{skipped > 1 ? "s" : ""} can't become {fmt.toUpperCase()} and will be skipped.</div>}
-          </div>
-        </Card>
+              ))}
+              {skipped > 0 && <div className="notice warn">{skipped} selected file{skipped > 1 ? "s" : ""} can't become {fmt.toUpperCase()} and will be skipped.</div>}
+            </div>
+          )}
 
-        <Card title="Options">
-          <div className="stack">
-            {isContainer && leadIsVideo && (
-              <div className="field">
-                <label>Video codec</label>
-                <Segmented block value={spec.video_codec ?? "auto"} onChange={(c: VideoCodec) => patch({ video_codec: c })}
-                  options={[{ value: "auto" as VideoCodec, label: "Auto" }, ...codecs.map((c) => ({ value: c as VideoCodec, label: CODEC_LABEL[c] }))]} />
-              </div>
-            )}
-            {((isContainer && leadIsVideo && spec.video_codec !== "prores") || LOSSY_IMAGE.includes(fmt) || (AUDIO.includes(fmt) && !LOSSLESS_AUDIO.includes(fmt))) && (
-              <div className="field">
-                <label>Rate control</label>
-                <Segmented block value={spec.rate_mode ?? "quality"} onChange={(m) => patch({ rate_mode: m, target_size_mb: m === "target_size" ? spec.target_size_mb ?? 25 : null })} options={[
-                  { value: "quality", label: "Quality", icon: Sliders }, { value: "target_size", label: "Exact size", icon: Target },
-                ]} />
-              </div>
-            )}
-            {spec.rate_mode === "target_size" && (
-              <div className="field">
-                <label>Max size per file</label>
-                <div className="row">
-                  <input className="input mono" type="number" min={0.05} step={0.5} value={spec.target_size_mb ?? 25}
-                    onChange={(e) => patch({ target_size_mb: Math.max(0.05, Number(e.target.value) || 0.05) })} />
-                  <span className="mono faint">MB</span>
+          {tab === "encoding" && (
+            <div className="stack">
+              {isContainer && leadIsVideo && (
+                <div className="field">
+                  <label>Video codec</label>
+                  <Segmented block value={spec.video_codec ?? "auto"} onChange={(c: VideoCodec) => patch({ video_codec: c })}
+                    options={[{ value: "auto" as VideoCodec, label: "Auto" }, ...codecs.map((c) => ({ value: c as VideoCodec, label: CODEC_LABEL[c] }))]} />
                 </div>
-                {plan?.plan && <span className="hint">{plan.plan.video_kbps} kbps video · {plan.plan.audio_kbps} kbps audio · {plan.plan.quality.toLowerCase()} quality</span>}
-              </div>
-            )}
-            {spec.rate_mode !== "target_size" && ((isContainer && spec.video_codec !== "prores") || LOSSY_IMAGE.includes(fmt) || (fmt === "webp" && leadIsVideo)) ? (
-              <Slider label="Quality" min={0} max={100} value={spec.quality ?? 70} onChange={(q) => patch({ quality: q })}
-                scale={["Smaller", "Better"]} />
-            ) : null}
-            {AUDIO.includes(fmt) && !LOSSLESS_AUDIO.includes(fmt) && spec.rate_mode !== "target_size" && (
-              <div className="field">
-                <label>Audio bitrate</label>
-                <Chips value={spec.audio_bitrate_kbps ?? null} onChange={(v) => patch({ audio_bitrate_kbps: v })} options={[
-                  { value: null, label: "Auto" }, ...[96, 128, 192, 256, 320].map((k) => ({ value: k as number | null, label: `${k}k` })),
-                ]} />
-              </div>
-            )}
-            {(fmt === "gif" || (fmt === "webp" && leadIsVideo)) && (
-              <Slider label="Frame rate" min={5} max={30} value={spec.gif_fps ?? 15} onChange={(v) => patch({ gif_fps: v })} display={`${spec.gif_fps ?? 15} fps`} />
-            )}
-            {isContainer && leadIsVideo && (
-              <div className="field">
-                <label>Frame rate</label>
-                <Chips value={spec.fps ?? null} onChange={(v) => patch({ fps: v })} options={[
-                  { value: null, label: "Source" }, { value: 24, label: "24" }, { value: 30, label: "30" }, { value: 60, label: "60" },
-                ]} />
-              </div>
-            )}
-            {lead && lead.kind !== "audio" && !AUDIO.includes(fmt) && (
+              )}
+              {hasRate && (
+                <div className="field">
+                  <label>Rate control</label>
+                  <Segmented block value={spec.rate_mode ?? "quality"} onChange={(m) => patch({ rate_mode: m, target_size_mb: m === "target_size" ? spec.target_size_mb ?? 25 : null })} options={[
+                    { value: "quality", label: "Quality", icon: Sliders }, { value: "target_size", label: "Exact size", icon: Target },
+                  ]} />
+                </div>
+              )}
+              {spec.rate_mode === "target_size" && (
+                <div className="field">
+                  <label>Max size per file</label>
+                  <div className="row">
+                    <input className="input mono" type="number" min={0.05} step={0.5} value={spec.target_size_mb ?? 25}
+                      onChange={(e) => patch({ target_size_mb: Math.max(0.05, Number(e.target.value) || 0.05) })} />
+                    <span className="mono faint">MB</span>
+                  </div>
+                  {plan?.plan && <span className="hint">{plan.plan.video_kbps} kbps video · {plan.plan.audio_kbps} kbps audio · {plan.plan.quality.toLowerCase()} quality</span>}
+                </div>
+              )}
+              {spec.rate_mode !== "target_size" && ((isContainer && spec.video_codec !== "prores") || LOSSY_IMAGE.includes(fmt) || (fmt === "webp" && leadIsVideo)) ? (
+                <Slider label="Quality" min={0} max={100} value={spec.quality ?? 70} onChange={(q) => patch({ quality: q })}
+                  scale={["Smaller", "Better"]} />
+              ) : null}
+              {AUDIO.includes(fmt) && !LOSSLESS_AUDIO.includes(fmt) && spec.rate_mode !== "target_size" && (
+                <div className="field">
+                  <label>Audio bitrate</label>
+                  <Chips value={spec.audio_bitrate_kbps ?? null} onChange={(v) => patch({ audio_bitrate_kbps: v })} options={[
+                    { value: null, label: "Auto" }, ...[96, 128, 192, 256, 320].map((k) => ({ value: k as number | null, label: `${k}k` })),
+                  ]} />
+                </div>
+              )}
+              {isContainer && leadIsVideo && (
+                <>
+                  <GpuToggle value={spec.hw_accel} onChange={(v) => patch({ hw_accel: v })} />
+                  <Toggle checked={!!spec.strip_audio} onChange={(v) => patch({ strip_audio: v })} title="Remove audio" />
+                </>
+              )}
+              {!hasRate && !(isContainer && leadIsVideo) && (
+                <div className="empty"><span>{lead ? `${fmt.toUpperCase()} has no encoding options.` : "Select a file to see its encoding options."}</span></div>
+              )}
+            </div>
+          )}
+
+          {tab === "picture" && lead && (
+            <div className="stack">
+              {(fmt === "gif" || (fmt === "webp" && leadIsVideo)) && (
+                <Slider label="Frame rate" min={5} max={30} value={spec.gif_fps ?? 15} onChange={(v) => patch({ gif_fps: v })} display={`${spec.gif_fps ?? 15} fps`} />
+              )}
+              {isContainer && leadIsVideo && (
+                <div className="field">
+                  <label>Frame rate</label>
+                  <Chips value={spec.fps ?? null} onChange={(v) => patch({ fps: v })} options={[
+                    { value: null, label: "Source" }, { value: 24, label: "24" }, { value: 30, label: "30" }, { value: 60, label: "60" },
+                  ]} />
+                </div>
+              )}
               <div className="field">
                 <label>Resize {plan?.width && <span className="end">{plan.width}×{plan.height}</span>}</label>
                 <ResizePicker value={spec.resize} onChange={(r) => patch({ resize: r })} kind={lead.kind} srcW={lead.info.width} srcH={lead.info.height} />
               </div>
-            )}
-            {isContainer && leadIsVideo && (
-              <>
-                <GpuToggle value={spec.hw_accel} onChange={(v) => patch({ hw_accel: v })} />
-                <Toggle checked={!!spec.strip_audio} onChange={(v) => patch({ strip_audio: v })} title="Remove audio" />
-              </>
-            )}
-            {plan?.error && <div className="notice err">{plan.error}</div>}
-          </div>
+            </div>
+          )}
+          {plan?.error && <div className="notice err" style={{ marginTop: 14 }}>{plan.error}</div>}
         </Card>
 
         <div className="row">

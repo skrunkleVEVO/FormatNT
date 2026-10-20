@@ -1,10 +1,10 @@
 import {
-  Camera, FlipHorizontal2, FlipVertical2, Pause, Play, RotateCcw, RotateCw, Scissors, SkipBack, SkipForward, Undo2, VolumeX,
+  Camera, FlipHorizontal2, FlipVertical2, Pause, Play, RotateCcw, RotateCw, Scissors, SkipBack, SkipForward, Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { api } from "../api";
 import { FileList } from "../components/Files";
-import { Card, Chips, Segmented, Slider } from "../components/ui";
+import { Card, Chips, Segmented, Slider, Tabs, Toggle, useSize, useTabs } from "../components/ui";
 import { cx, parseTimecode, timecode } from "../format";
 import { useStore } from "../store";
 import type { Crop, ProcessSpec, WorkFile } from "../types";
@@ -23,15 +23,21 @@ export default function Editor() {
   const file = files.find((f) => f.id === editorFile) ?? [...files].reverse().find((f) => f.kind === "video") ?? files[0];
 
   return (
-    <div className="grid cols-main">
+    <div className="page cols editor">
       {file ? <EditorBody key={file.id} file={file} /> : (
-        <div className="card empty" style={{ padding: 70 }}>
-          <Scissors size={34} />
-          <b>Nothing to edit yet</b>
-          <span>Drop a video, audio file or image anywhere to open it here.</span>
-        </div>
+        <>
+          <div className="col">
+            <div className="card fill">
+              <div className="empty grow">
+                <Scissors size={34} />
+                <b>Nothing to edit yet</b>
+                <span>Drop a video, audio file or image anywhere to open it here.</span>
+              </div>
+            </div>
+          </div>
+          <div className="col"><FileList single value={null} onPick={(id) => set({ editorFile: id })} /></div>
+        </>
       )}
-      {!file && <FileList single value={null} onPick={(id) => set({ editorFile: id })} />}
     </div>
   );
 }
@@ -46,6 +52,8 @@ function EditorBody({ file }: { file: WorkFile }) {
   const H = info.height || 9;
 
   const media = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const [stageRef, stage] = useSize<HTMLDivElement>();
+  const fit = Math.min(stage.w / W, stage.h / H) || 0; // largest box with the source's aspect that fits the stage
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [fallback, setFallback] = useState(false); // browser can't decode (e.g. MKV/AVI codecs) -> server frames
@@ -152,19 +160,25 @@ function EditorBody({ file }: { file: WorkFile }) {
     return `${w - (w % 2)}×${h - (h % 2)}`;
   }, [crop, rotate, W, H, isAudio]);
 
+  const { tab, setTab, tabs } = useTabs([
+    { value: "trim", label: "Trim & speed", hidden: isImage },
+    { value: "frame", label: "Crop & frame", hidden: isAudio },
+    { value: "export", label: "Export" },
+  ]);
+
   const previewTransform = !crop ? `rotate(${rotate}deg) scale(${flipH ? -1 : 1}, ${flipV ? -1 : 1})${rotate % 180 ? ` scale(${Math.min(W / H, H / W)})` : ""}` : undefined;
 
   return (
     <>
-      <div className="stack">
-        <div className="stage">
+      <div className="col">
+        <div className="stage" ref={stageRef}>
           {isAudio ? (
             <div style={{ padding: 40, width: "100%" }}>
               <audio ref={media} src={api.rawUrl(file.id)} preload="metadata" style={{ width: "100%" }} controls={false} />
               <div className="empty" style={{ padding: 30 }}><b>{file.name}</b><span className="mono">{timecode(t)} / {timecode(dur)}</span></div>
             </div>
           ) : (
-            <div className="stage-media" style={{ aspectRatio: `${W} / ${H}`, width: `min(100%, calc(56vh * ${W / H}))`, transform: previewTransform, transition: "transform .3s var(--ease)" }}>
+            <div className="stage-media" style={{ width: W * fit, height: H * fit, transform: previewTransform, transition: "transform .3s var(--ease)" }}>
               {isImage ? (
                 <img src={api.rawUrl(file.id)} alt="" draggable={false} />
               ) : fallback ? (
@@ -186,71 +200,72 @@ function EditorBody({ file }: { file: WorkFile }) {
                 {playing ? <Pause size={15} /> : <Play size={15} />}
               </button>
               <button className="icon-btn" title="To out-point" onClick={() => seek(end)}><SkipForward size={16} /></button>
-              <span className="time">{timecode(t)}</span>
-              <span className="faint mono">/ {timecode(dur)}</span>
-              {fallback && <span className="badge warn">preview via frames - format not playable in browser</span>}
+              <span className="time">{timecode(t)} <span className="faint">/ {timecode(dur)}</span></span>
+              {fallback && <span className="badge warn" title="This format can't play in the preview, so it shows still frames">frame preview</span>}
               <span className="grow" />
-              <button className="btn sm" onClick={() => setStart(clamp(t, 0, end - 0.1))}>Set in <span className="kbd">I</span></button>
-              <button className="btn sm" onClick={() => setEnd(clamp(t, start + 0.1, dur))}>Set out <span className="kbd">O</span></button>
+              {file.kind === "video" && <button className="icon-btn" onClick={grab} title="Save the current frame as PNG"><Camera size={16} /></button>}
+              <button className="btn sm" onClick={() => setStart(clamp(t, 0, end - 0.1))} title="Set the in-point here (I)">In <span className="kbd">I</span></button>
+              <button className="btn sm" onClick={() => setEnd(clamp(t, start + 0.1, dur))} title="Set the out-point here (O)">Out <span className="kbd">O</span></button>
             </div>
             <Timeline file={file} dur={dur} t={t} start={start} end={end} onSeek={seek} onStart={setStart} onEnd={setEnd} />
           </>
         )}
       </div>
 
-      <div className="stack">
+      <div className="col">
         <div className="field">
           <label>Source</label>
           <select className="select" value={file.id} onChange={(e) => set({ editorFile: e.target.value })}>
             {files.map((f) => <option key={f.id} value={f.id}>{f.kind} · {f.name}</option>)}
           </select>
         </div>
-        {!isImage && (
-          <Card title="Trim" sub={`${timecode((end - start) / speed)} output`}>
-            <div className="tc-inputs">
-              <TimeInput label="Start" value={start} onCommit={(v) => setStart(clamp(v, 0, end - 0.1))} />
-              <TimeInput label="End" value={end} onCommit={(v) => setEnd(clamp(v, start + 0.1, dur))} />
-              <button className="icon-btn" title="Reset trim" onClick={() => { setStart(0); setEnd(dur); }}><Undo2 size={15} /></button>
-            </div>
-          </Card>
-        )}
-
-        {!isAudio && (
-          <Card title="Crop & frame" sub={outDims ?? undefined}>
-            <Chips value={aspect} onChange={pickAspect} options={ASPECTS} />
-          </Card>
-        )}
-
-        <Card title="Quick tools">
-          <div className="stack">
-            <div className="tool-grid">
-              {!isAudio && <button className="tool" onClick={() => setRotate(((rotate + 270) % 360) as 0)}><RotateCcw size={17} />Rotate L</button>}
-              {!isAudio && <button className="tool" onClick={() => setRotate(((rotate + 90) % 360) as 0)}><RotateCw size={17} />Rotate R</button>}
-              {!isAudio && <button className={cx("tool", flipH && "on")} onClick={() => setFlipH(!flipH)}><FlipHorizontal2 size={17} />Flip H</button>}
-              {!isAudio && <button className={cx("tool", flipV && "on")} onClick={() => setFlipV(!flipV)}><FlipVertical2 size={17} />Flip V</button>}
-              {file.kind === "video" && <button className={cx("tool", mute && "on")} onClick={() => setMute(!mute)}><VolumeX size={17} />Strip audio</button>}
-              {file.kind === "video" && <button className="tool" onClick={grab}><Camera size={17} />Frame → PNG</button>}
-              <button className="tool" onClick={reset}><Undo2 size={17} />Reset all</button>
-            </div>
-            {!isImage && (
+        <Card fill tabs={<Tabs value={tab} onChange={setTab} tabs={tabs} />}>
+          {tab === "trim" && (
+            <div className="stack">
+              <div className="tc-inputs">
+                <TimeInput label="Start" value={start} onCommit={(v) => setStart(clamp(v, 0, end - 0.1))} />
+                <TimeInput label="End" value={end} onCommit={(v) => setEnd(clamp(v, start + 0.1, dur))} />
+                <button className="icon-btn" title="Reset trim" onClick={() => { setStart(0); setEnd(dur); }}><Undo2 size={15} /></button>
+              </div>
               <div className="field">
                 <label>Speed <span className="end">{speed}×</span></label>
                 <Chips value={speed} onChange={setSpeed} options={SPEEDS.map((s) => ({ value: s, label: `${s}×` }))} />
               </div>
-            )}
-            {rotate !== 0 && <span className="hint">Rotation {rotate}° is previewed live and applied on export.</span>}
-          </div>
+              <span className="hint">Output length <span className="mono">{timecode((end - start) / speed)}</span> · drag the timeline handles or press I / O.</span>
+            </div>
+          )}
+          {tab === "frame" && (
+            <div className="stack">
+              <div className="field">
+                <label>Crop {outDims && <span className="end">{outDims}</span>}</label>
+                <Chips value={aspect} onChange={pickAspect} options={ASPECTS} />
+              </div>
+              <div className="tool-grid">
+                <button className="tool" onClick={() => setRotate(((rotate + 270) % 360) as 0)}><RotateCcw size={17} />Rotate L</button>
+                <button className="tool" onClick={() => setRotate(((rotate + 90) % 360) as 0)}><RotateCw size={17} />Rotate R</button>
+                <button className={cx("tool", flipH && "on")} onClick={() => setFlipH(!flipH)}><FlipHorizontal2 size={17} />Flip H</button>
+                <button className={cx("tool", flipV && "on")} onClick={() => setFlipV(!flipV)}><FlipVertical2 size={17} />Flip V</button>
+              </div>
+              {rotate !== 0 && <span className="hint">Rotation {rotate}° is previewed live and applied on export.</span>}
+            </div>
+          )}
+          {tab === "export" && (
+            <div className="stack">
+              <div className="field">
+                <label>Format</label>
+                <Segmented block value={format} onChange={setFormat} options={formats.map((f) => ({ value: f, label: f.toUpperCase() }))} />
+              </div>
+              {!["wav", "flac", "png"].includes(format) && (
+                <Slider label="Quality" min={0} max={100} value={quality} onChange={setQuality} scale={["Smaller", "Better"]} />
+              )}
+              {file.kind === "video" && <Toggle checked={mute} onChange={setMute} title="Strip audio" sub="Export the picture only" />}
+            </div>
+          )}
         </Card>
-
-        <Card title="Export">
-          <div className="stack">
-            <Segmented block value={format} onChange={setFormat} options={formats.map((f) => ({ value: f, label: f.toUpperCase() }))} />
-            {!["wav", "flac", "png"].includes(format) && (
-              <Slider label="Quality" min={0} max={100} value={quality} onChange={setQuality} scale={["Smaller", "Better"]} />
-            )}
-            <button className="btn primary lg block" onClick={exportIt}><Scissors size={16} />Export {format.toUpperCase()}</button>
-          </div>
-        </Card>
+        <div className="row">
+          <button className="btn" onClick={reset} title="Undo every edit"><Undo2 size={15} />Reset</button>
+          <button className="btn primary lg grow" onClick={exportIt}><Scissors size={16} />Export {format.toUpperCase()}</button>
+        </div>
       </div>
     </>
   );

@@ -1,8 +1,8 @@
 import { AlertTriangle, ArrowRight, Gauge, Info, Loader2, Sliders, Target } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api } from "../api";
-import { DropZone, FileList } from "../components/Files";
-import { Card, Chips, Segmented, Slider, Toggle } from "../components/ui";
+import { FileList } from "../components/Files";
+import { Card, Chips, Segmented, Slider, Tabs, Toggle, useTabs } from "../components/ui";
 import { bytes, cx, duration } from "../format";
 import { useStore } from "../store";
 import type { Kind, ProcessSpec, Resize, VideoCodec } from "../types";
@@ -55,6 +55,13 @@ export default function Compressor() {
   };
   const leadSpec = useMemo(() => (lead ? specFor(lead.kind) : null), [lead?.id, mode, mb, quality, codec, videoFmt, imageFmt, audioFmt, resize, hw, twoPass, downscale, strip, audioKbps]); // eslint-disable-line react-hooks/exhaustive-deps
   const { plan, loading } = usePlan(lead?.id, leadSpec);
+  const kinds = new Set(targets.map((f) => f.kind));
+  const { tab, setTab, tabs } = useTabs([
+    { value: "target", label: "Target" },
+    { value: "resize", label: "Resize", hidden: kinds.size > 0 && !kinds.has("video") && !kinds.has("image") },
+    { value: "format", label: "Format" },
+    { value: "engine", label: "Engine", hidden: !kinds.has("video") },
+  ]);
 
   const run = async () => {
     const byKind = new Map<Kind, string[]>();
@@ -72,61 +79,18 @@ export default function Compressor() {
   const p = plan?.plan;
   const srcSize = lead?.info.size ?? 0;
   const outSize = mode === "target_size" ? Math.min(mb * 1e6, srcSize || mb * 1e6) : null;
-  const kinds = new Set(targets.map((f) => f.kind));
 
   return (
-    <div className="grid cols-main">
-      <div className="stack">
-        <DropZone compact accept={["video", "image", "audio"]} />
+    <div className="page cols">
+      <div className="col">
         <FileList empty="Add videos, images or audio to compress." />
-      </div>
-
-      <div className="stack">
-        <Card>
-          <div className="stack">
-            <Segmented block value={mode} onChange={setMode} options={[
-              { value: "target_size", label: "Target size", icon: Target },
-              { value: "quality", label: "Target quality", icon: Sliders },
-            ]} />
-
-            {mode === "target_size" ? (
-              <>
-                <div className="field">
-                  <label>Max output size</label>
-                  <div className="num-big">
-                    <input type="number" min={0.05} step={0.5} value={mb} onChange={(e) => setMb(Math.max(0.05, Number(e.target.value) || 0))} />
-                    <span className="unit">MB</span>
-                  </div>
-                  <span className="hint">Guaranteed: the result is measured and re-encoded if it ever goes over.</span>
-                </div>
-                <Chips value={mb} onChange={setMb} options={TARGETS.map((t) => ({ value: t.mb, label: t.label }))} />
-              </>
-            ) : (
-              <>
-                <Slider label="Perceptual quality" min={0} max={100} value={quality} onChange={setQuality}
-                  display={`${quality} · ${qualityWord(quality)}`} scale={["Smaller file", "Better quality"]} />
-                {kinds.has("video") && (
-                  <div className="field">
-                    <label>Video codec</label>
-                    <Segmented block value={codec} onChange={setCodec} options={[
-                      { value: "h264", label: "H.264", disabled: videoFmt === "webm" }, { value: "hevc", label: "HEVC", disabled: videoFmt === "webm" },
-                      { value: "av1", label: "AV1" }, { value: "vp9", label: "VP9", disabled: videoFmt === "mp4" },
-                    ]} />
-                    <span className="hint">HEVC ≈ 35% smaller than H.264, AV1 ≈ 50% smaller (slower, newer players).</span>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </Card>
-
         {lead && (
           <Card title="Plan" sub={lead.name} end={loading && <Loader2 size={14} className="spin faint" />}>
-            <div className="stack-sm">
-              {plan?.error ? (
-                <div className="notice err"><AlertTriangle size={15} /><span>{plan.error}</span></div>
-              ) : (
-                <>
+            {plan?.error ? (
+              <div className="notice err"><AlertTriangle size={15} /><span>{plan.error}</span></div>
+            ) : (
+              <div className="plan">
+                <div className="stack-sm">
                   {outSize != null && (
                     <div>
                       <div className="size-compare">
@@ -136,7 +100,7 @@ export default function Compressor() {
                       </div>
                       <div className="size-bar"><i style={{ width: `${Math.min(100, (outSize / Math.max(srcSize, 1)) * 100)}%` }} /></div>
                       <div className="row between hint" style={{ marginTop: 6 }}>
-                        <span>{srcSize > outSize ? `${Math.round((1 - outSize / srcSize) * 100)}% smaller` : "Already under target - will cap at source bitrate"}</span>
+                        <span>{srcSize > outSize ? `${Math.round((1 - outSize / srcSize) * 100)}% smaller` : "Already under target"}</span>
                         <span className="mono">{lead.kind !== "image" && duration(plan?.duration)}</span>
                       </div>
                     </div>
@@ -150,75 +114,125 @@ export default function Compressor() {
                       <div className={`meter q${BAND[p.quality]}`}><i /><i /><i /><i /></div>
                     </>
                   )}
-                  <dl className="kv">
-                    {p && <><dt>Video bitrate</dt><dd>{p.video_kbps.toLocaleString()} kbps</dd></>}
-                    {p && <><dt>Audio bitrate</dt><dd>{p.audio_kbps ? `${p.audio_kbps} kbps` : "none"}</dd></>}
-                    {plan?.width && <><dt>Output</dt><dd>{plan.width}×{plan.height}{p ? ` · ${p.fps} fps` : ""}</dd></>}
-                    {plan?.encoder && <><dt>Encoder</dt><dd>{plan.encoder}{/nvenc|amf|qsv|videotoolbox/.test(plan.encoder) ? " ⚡" : ""}</dd></>}
-                    {p && <><dt>Bits / pixel</dt><dd>{p.bpp}</dd></>}
-                  </dl>
-                  {p?.notes.map((n) => <div key={n} className="notice"><Info size={14} /><span>{n}</span></div>)}
+                  {!p && outSize == null && <span className="hint">Quality mode keeps the source resolution and picks the bitrate from the slider.</span>}
+                </div>
+                <dl className="kv">
+                  {p && <><dt>Video</dt><dd>{p.video_kbps.toLocaleString()} kbps</dd></>}
+                  {p && <><dt>Audio</dt><dd>{p.audio_kbps ? `${p.audio_kbps} kbps` : "none"}</dd></>}
+                  {plan?.width && <><dt>Output</dt><dd>{plan.width}×{plan.height}{p ? ` · ${p.fps} fps` : ""}</dd></>}
+                  {plan?.encoder && <><dt>Encoder</dt><dd>{plan.encoder}{/nvenc|amf|qsv|videotoolbox/.test(plan.encoder) ? " ⚡" : ""}</dd></>}
+                  {p && <><dt>Bits / pixel</dt><dd>{p.bpp}</dd></>}
+                </dl>
+              </div>
+            )}
+            {!plan?.error && p?.notes[0] && (
+              <div className="notice" style={{ marginTop: 10 }} title={p.notes.join("\n")}>
+                <Info size={14} /><span className="ellipsis">{p.notes[0]}{p.notes.length > 1 ? ` (+${p.notes.length - 1} more)` : ""}</span>
+              </div>
+            )}
+          </Card>
+        )}
+      </div>
+
+      <div className="col">
+        <Card fill tabs={<Tabs value={tab} onChange={setTab} tabs={tabs} />}>
+          {tab === "target" && (
+            <div className="stack">
+              <Segmented block value={mode} onChange={setMode} options={[
+                { value: "target_size", label: "Target size", icon: Target },
+                { value: "quality", label: "Target quality", icon: Sliders },
+              ]} />
+              {mode === "target_size" ? (
+                <>
+                  <div className="field">
+                    <label>Max output size</label>
+                    <div className="num-big">
+                      <input type="number" min={0.05} step={0.5} value={mb} onChange={(e) => setMb(Math.max(0.05, Number(e.target.value) || 0))} />
+                      <span className="unit">MB</span>
+                    </div>
+                    <span className="hint">Guaranteed: the result is measured and re-encoded if it ever goes over.</span>
+                  </div>
+                  <Chips value={mb} onChange={setMb} options={TARGETS.map((t) => ({ value: t.mb, label: t.label }))} />
+                </>
+              ) : (
+                <>
+                  <Slider label="Perceptual quality" min={0} max={100} value={quality} onChange={setQuality}
+                    display={`${quality} · ${qualityWord(quality)}`} scale={["Smaller file", "Better quality"]} />
+                  {kinds.has("video") && (
+                    <div className="field">
+                      <label>Video codec</label>
+                      <Segmented block value={codec} onChange={setCodec} options={[
+                        { value: "h264", label: "H.264", disabled: videoFmt === "webm" }, { value: "hevc", label: "HEVC", disabled: videoFmt === "webm" },
+                        { value: "av1", label: "AV1" }, { value: "vp9", label: "VP9", disabled: videoFmt === "mp4" },
+                      ]} />
+                      <span className="hint">HEVC ≈ 35% smaller than H.264, AV1 ≈ 50% smaller (slower, newer players).</span>
+                    </div>
+                  )}
                 </>
               )}
             </div>
-          </Card>
-        )}
+          )}
 
-        <Card title="Resize">
-          <ResizePicker value={resize} onChange={setResize} kind={lead?.kind} srcW={lead?.info.width} srcH={lead?.info.height} />
-        </Card>
+          {tab === "resize" && (
+            <div className="field">
+              <label>Output resolution {plan?.width && <span className="end">{plan.width}×{plan.height}</span>}</label>
+              <ResizePicker value={resize} onChange={setResize} kind={lead?.kind} srcW={lead?.info.width} srcH={lead?.info.height} />
+            </div>
+          )}
 
-        <Card title="Output & engine">
-          <div className="stack">
-            {kinds.has("video") && (
-              <div className="field">
-                <label>Video container</label>
-                <Segmented block value={videoFmt} onChange={(f) => {
-                  setVideoFmt(f);
-                  if (f === "webm" && (codec === "h264" || codec === "hevc")) setCodec("vp9");
-                  if (f === "mp4" && codec === "vp9") setCodec("h264");
-                }} options={[
-                  { value: "mp4", label: "MP4" }, { value: "webm", label: "WebM" }, { value: "mkv", label: "MKV" },
-                ]} />
-              </div>
-            )}
-            {kinds.has("image") && (
-              <div className="field">
-                <label>Image format</label>
-                <Segmented block value={imageFmt} onChange={setImageFmt} options={[
-                  { value: "webp", label: "WebP" }, { value: "avif", label: "AVIF" }, { value: "jpg", label: "JPG" }, { value: "png", label: "PNG" },
-                ]} />
-              </div>
-            )}
-            {kinds.has("audio") && (
-              <div className="field">
-                <label>Audio format</label>
-                <Segmented block value={audioFmt} onChange={setAudioFmt} options={[
-                  { value: "mp3", label: "MP3" }, { value: "aac", label: "AAC" }, { value: "opus", label: "Opus" }, { value: "ogg", label: "OGG" },
-                ]} />
-              </div>
-            )}
-            {kinds.has("video") && (
-              <>
-                <GpuToggle value={hw} onChange={setHw} />
-                {mode === "target_size" && (
-                  <>
-                    <Toggle checked={twoPass} onChange={setTwoPass} title="Two-pass encoding" sub="Most accurate size on CPU encoders (GPU uses internal multipass)" />
-                    <Toggle checked={downscale} onChange={setDownscale} title="Smart downscale" sub="Lower resolution when the budget is too thin for it" />
-                  </>
-                )}
-                <Toggle checked={strip} onChange={setStrip} title="Remove audio" sub="Spend every bit on the picture" />
-                {!strip && (
-                  <div className="field">
-                    <label>Audio bitrate</label>
-                    <Chips value={audioKbps} onChange={setAudioKbps} options={[
-                      { value: null, label: "Auto" }, { value: 64, label: "64k" }, { value: 96, label: "96k" }, { value: 128, label: "128k" }, { value: 192, label: "192k" },
-                    ]} />
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+          {tab === "format" && (
+            <div className="stack">
+              {(!kinds.size || kinds.has("video")) && (
+                <div className="field">
+                  <label>Video container</label>
+                  <Segmented block value={videoFmt} onChange={(f) => {
+                    setVideoFmt(f);
+                    if (f === "webm" && (codec === "h264" || codec === "hevc")) setCodec("vp9");
+                    if (f === "mp4" && codec === "vp9") setCodec("h264");
+                  }} options={[
+                    { value: "mp4", label: "MP4" }, { value: "webm", label: "WebM" }, { value: "mkv", label: "MKV" },
+                  ]} />
+                </div>
+              )}
+              {(!kinds.size || kinds.has("image")) && (
+                <div className="field">
+                  <label>Image format</label>
+                  <Segmented block value={imageFmt} onChange={setImageFmt} options={[
+                    { value: "webp", label: "WebP" }, { value: "avif", label: "AVIF" }, { value: "jpg", label: "JPG" }, { value: "png", label: "PNG" },
+                  ]} />
+                </div>
+              )}
+              {(!kinds.size || kinds.has("audio")) && (
+                <div className="field">
+                  <label>Audio format</label>
+                  <Segmented block value={audioFmt} onChange={setAudioFmt} options={[
+                    { value: "mp3", label: "MP3" }, { value: "aac", label: "AAC" }, { value: "opus", label: "Opus" }, { value: "ogg", label: "OGG" },
+                  ]} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "engine" && (
+            <div className="stack">
+              <GpuToggle value={hw} onChange={setHw} />
+              {mode === "target_size" && (
+                <>
+                  <Toggle checked={twoPass} onChange={setTwoPass} title="Two-pass encoding" sub="Most accurate size on CPU encoders" />
+                  <Toggle checked={downscale} onChange={setDownscale} title="Smart downscale" sub="Lower resolution when the budget is too thin" />
+                </>
+              )}
+              <Toggle checked={strip} onChange={setStrip} title="Remove audio" sub="Spend every bit on the picture" />
+              {!strip && (
+                <div className="field">
+                  <label>Audio bitrate</label>
+                  <Chips value={audioKbps} onChange={setAudioKbps} options={[
+                    { value: null, label: "Auto" }, { value: 64, label: "64k" }, { value: 96, label: "96k" }, { value: 128, label: "128k" }, { value: 192, label: "192k" },
+                  ]} />
+                </div>
+              )}
+            </div>
+          )}
         </Card>
 
         <div className="row">

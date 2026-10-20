@@ -1,9 +1,10 @@
 import {
   AudioLines, Clapperboard, Download, FileImage, Gauge, ImageDown, type LucideIcon, MessageCircle, PenTool,
-  Repeat, Scissors, Smartphone, Disc3, AppWindow,
+  Repeat, Scissors, Smartphone, Sparkles, Disc3, AppWindow,
 } from "lucide-react";
 import { api } from "../api";
 import { DropZone, FileList } from "../components/Files";
+import { Card, Paged } from "../components/ui";
 import { bytes } from "../format";
 import { useStore } from "../store";
 import type { Kind, ProcessSpec } from "../types";
@@ -66,42 +67,36 @@ export default function Workspace() {
   const done = Object.values(jobs).filter((j) => j.status === "done");
   const outBytes = done.reduce((a, j) => a + j.outputs.reduce((b, o) => b + o.size, 0), 0);
   return (
-    <div className="stack">
-      <DropZone />
-
-      {focus.length > 0 && (
-        <section>
-          <div className="section-title">
-            Suggested for {focus.length === 1 ? focus[0].name : `${focus.length} selected files`}
-          </div>
-          <div className="suggest">
-            {suggestions.map((s) => (
+    <div className="page cols">
+      <div className="col">
+        <DropZone />
+        <FileList empty="Your workspace is empty. Dropped files stay here for 7 days." />
+      </div>
+      <div className="col">
+        <Card fill title="Suggested" sub={focus.length === 1 ? focus[0].name : focus.length ? `${focus.length} selected files` : undefined}>
+          <Paged items={suggestions} rowH={62} minCol={210} gap={8} noun="actions"
+            empty={<div className="empty"><Sparkles size={26} /><span>Add or select a file to see what you can do with it.</span></div>}
+            render={(s) => (
               <button key={s.title} className="action-card" onClick={() => s.run(focus.map((f) => f.id))}>
                 <span className="ico"><s.icon size={17} /></span>
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <b>{s.title}</b>
-                  <span style={{ display: "block" }}>{s.desc}</span>
+                  <span>{s.desc}</span>
                 </div>
               </button>
-            ))}
+            )} />
+        </Card>
+        <div className="stats">
+          <div className="stat"><div className="k">Files</div><div className="v">{files.length}</div></div>
+          <div className="stat"><div className="k">Exports</div><div className="v">{done.length}</div></div>
+          <div className="stat"><div className="k">Written</div><div className="v">{bytes(outBytes)}</div></div>
+        </div>
+        <div className="card card-pad stack-sm">
+          <div className="row">
+            <button className="btn grow" onClick={() => go("downloader")}><Download size={15} />Download from a link</button>
+            <button className="btn grow" onClick={() => go("converter")}><Clapperboard size={15} />Browse presets</button>
           </div>
-        </section>
-      )}
-
-      <div className="grid cols-main">
-        <FileList empty="Your workspace is empty. Dropped files stay here for 7 days." />
-        <div className="stack">
-          <div className="stats">
-            <div className="stat"><div className="k">Files</div><div className="v">{files.length}</div></div>
-            <div className="stat"><div className="k">Exports</div><div className="v">{done.length}</div></div>
-            <div className="stat"><div className="k">Written</div><div className="v">{bytes(outBytes)}</div></div>
-          </div>
-          <div className="card card-pad stack-sm">
-            <div className="section-title">Start from the web</div>
-            <button className="btn block" onClick={() => go("downloader")}><Download size={15} />Download from a link</button>
-            <button className="btn block" onClick={() => go("converter")}><Clapperboard size={15} />Browse presets</button>
-            <p className="hint" style={{ margin: "4px 0 0" }}>Output folder: <span className="mono">{system?.output_dir}</span></p>
-          </div>
+          <p className="hint ellipsis" style={{ margin: 0 }} title={system?.output_dir}>Output folder: <span className="mono">{system?.output_dir}</span></p>
         </div>
       </div>
     </div>
