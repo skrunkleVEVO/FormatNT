@@ -33,15 +33,10 @@ a = Analysis(
         "tkinter", "_tkinter", "test", "unittest", "pydoc_data", "lib2to3", "idlelib", "ensurepip", "pytest",
         # Optional extras that Pillow etc. pick up when present in the build environment (numpy alone is ~26 MB)
         "numpy", "pandas", "scipy", "matplotlib", "IPython",
-        # pywebview backends other than WinForms + Edge WebView2
-        "webview.platforms.qt", "webview.platforms.gtk", "webview.platforms.cocoa", "webview.platforms.cef",
-        "webview.platforms.android", "PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy", "gi", "cefpython3",
+        # The window is Edge/Chrome in app mode (desktop.py): never bundle pywebview or its .NET bridge
+        "webview", "clr", "clr_loader", "pythonnet",
     ],
 )
-
-
-# pywebview's Android jar is dead weight here. (Keep its win-x86/win-arm64 loaders: it checks they exist on import.)
-a.datas = [d for d in a.datas if "pywebview-android" not in d[0]]
 
 ver = tuple(int(p) for p in formatnt.__version__.split(".")[:3]) + (0,)
 version_info = VSVersionInfo(

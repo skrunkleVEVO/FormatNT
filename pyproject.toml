@@ -19,7 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
-desktop = ["pywebview>=5.4"]  # formatnt-desktop: the UI in a native window
+desktop = []  # kept so formatnt[desktop] still installs: formatnt-desktop now needs only Edge or Chrome
 
 [project.scripts]
 formatnt = "formatnt.__main__:main"

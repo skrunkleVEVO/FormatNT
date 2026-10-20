@@ -58,7 +58,7 @@ jobs:
           ============
           Double-click formatnt.exe. It opens in its own window; close the window to quit.
           Keep it in this folder: formatnt.exe needs the _internal and ffmpeg folders beside it.
-          It needs the Microsoft Edge WebView2 Runtime, which Windows 11 and current Windows 10 already have.
+          The window is Microsoft Edge in app mode (Chrome works too), which Windows 10/11 already has.
 
           FFmpeg (ffmpeg\) is a GPL build from https://www.gyan.dev/ffmpeg/builds/ (source: https://ffmpeg.org).
           Settings and presets live in %APPDATA%\formatnt; output goes to Downloads\formatnt.

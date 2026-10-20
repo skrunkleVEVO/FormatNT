@@ -9,14 +9,14 @@
 
 | Way | Steps | Needs |
 | --- | --- | --- |
-| **Installer (Windows, recommended)** | Download `formatnt-…-setup.exe` from [Releases](https://github.com/skrunkleVEVO/FormatNT/releases/latest) and run it. Installs for your user only (no admin prompt), adds a Start menu shortcut, and uninstalls from Settings → Apps. | Nothing, FFmpeg is included (WebView2 ships with Windows 10/11) |
+| **Installer (Windows, recommended)** | Download `formatnt-…-setup.exe` from [Releases](https://github.com/skrunkleVEVO/FormatNT/releases/latest) and run it. Installs for your user only (no admin prompt), adds a Start menu shortcut, and uninstalls from Settings → Apps. | Nothing: FFmpeg is included, and the window is Microsoft Edge in app mode, which every Windows 10/11 PC has |
 | **Portable (Windows)** | Download `formatnt-…-windows-x64.zip`, unzip, double-click `formatnt\formatnt.exe`. Keep the folder together. | Same as above |
-| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.3.0/formatnt-1.3.0-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
+| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.3.1/formatnt-1.3.1-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
 | **From source (Windows)** | `git clone https://github.com/skrunkleVEVO/FormatNT && cd FormatNT && start.bat` | Python 3.10+, Node 20.19+ (first run builds the UI); offers to install FFmpeg via winget |
 
 > **"Windows protected your PC"?** formatnt isn't code-signed yet, so SmartScreen warns about any new download. Click **More info → Run anyway**. With the installer that happens once, at install time; the installed app opens without warnings.
 
-The Windows app is a desktop app: closing its window stops everything, including running encodes. The pipx and source installs open in your browser at <http://localhost:8765>; `formatnt --port 9000 --no-browser` changes the port or skips opening the browser, and `pip install "formatnt[desktop]"` adds a `formatnt-desktop` command for the native window. Either way it only listens on your own machine.
+The Windows app is a desktop app: closing its window stops everything, including running encodes. The pipx and source installs open in your browser at <http://localhost:8765>; `formatnt --port 9000 --no-browser` changes the port or skips opening the browser, and `formatnt-desktop` opens it in its own window instead (Edge or Chrome in app mode). Either way it only listens on your own machine.
 
 ---
 
