@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 from . import compressor, geometry, hardware, images
 from .config import get_settings
 from .ffmpeg import FFmpegError, MediaInfo, run
 from .jobs import JobContext
-from .spec import AUDIO_FORMATS, IMAGE_FORMATS, Resize, ProcessSpec
+from .spec import AUDIO_FORMATS, IMAGE_FORMATS, VIDEO_FORMATS, Resize, ProcessSpec
 
 AUDIO_CODECS = {
     "mp3": ["-c:a", "libmp3lame"],
@@ -27,6 +28,7 @@ AUDIO_CODECS = {
     "wav": ["-c:a", "pcm_s16le"],
 }
 LOSSLESS_AUDIO = {"flac", "wav"}
+ANIMATED_OUTPUTS = {*VIDEO_FORMATS, "webp"}  # what an animated GIF/WebP can become while staying animated
 
 
 # --------------------------------------------------------------------------- #
@@ -34,10 +36,18 @@ LOSSLESS_AUDIO = {"flac", "wav"}
 # --------------------------------------------------------------------------- #
 
 
+_names = threading.Lock()
+
+
+def tmp_path(dst: Path) -> Path:
+    return dst.with_name(f"{dst.stem}.formatnt-tmp{dst.suffix}")
+
+
 def unique_path(folder: Path, stem: str, ext: str) -> Path:
+    """A free output name. Also skips names a running job is still writing (its temp file exists)."""
     p = folder / f"{stem}.{ext}"
     i = 1
-    while p.exists():
+    while p.exists() or tmp_path(p).exists():
         p = folder / f"{stem} ({i}).{ext}"
         i += 1
     return p
@@ -189,20 +199,41 @@ def encode_video(src: Path, dst: Path, info: MediaInfo, spec: ProcessSpec, ctx: 
 
 
 def encode_animation(src: Path, dst: Path, info: MediaInfo, spec: ProcessSpec, ctx: JobContext) -> None:
-    """Video -> GIF (palette-optimised) or animated WebP."""
+    """Video or animated image -> GIF (palette-optimised) or animated WebP, shrunk until it fits a target size."""
     is_gif = spec.format == "gif"
-    g = video_geometry(info, spec, default_width=None if spec.resize else (480 if is_gif else 720))
-    vf = video_filters(info, spec, g) + [f"fps={spec.gif_fps}"]
+    animated_image = info.kind == "image"  # keep its own size and frame rate unless asked otherwise
+    default_width = None if spec.resize or animated_image else (480 if is_gif else 720)
+    fps = min(spec.gif_fps, info.fps) if animated_image and info.fps else spec.gif_fps
+    quality = spec.quality
+    target = int(spec.target_size_mb * 1e6) if spec.rate_mode == "target_size" else None  # type: ignore[operator]
     _, _, out_dur = timeline(info, spec)
-    args = input_args(src, spec, info) + ["-an", "-sn"]
-    if is_gif:
-        graph = f"[0:v]{','.join(vf)},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a"
-        args += ["-filter_complex", graph, "-loop", "0", str(dst)]
-    else:
-        args += ["-vf", ",".join(vf), "-c:v", "libwebp_anim", "-quality", str(spec.quality),
-                 "-compression_level", "4", "-loop", "0", str(dst)]  # fmt: skip
-    ctx.update(stage=f"Rendering {spec.format.upper()}")
-    run(args, duration=out_dur, on_progress=ctx.ffmpeg_progress(), cancel=ctx.cancelled, log=ctx.log)
+    for attempt in range(6):
+        g = video_geometry(info, spec, default_width=default_width)
+        vf = video_filters(info, spec, g) + [f"fps={fps:g}"]
+        args = input_args(src, spec, info) + ["-an", "-sn"]
+        if is_gif:
+            graph = f"[0:v]{','.join(vf)},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a"
+            args += ["-filter_complex", graph, "-loop", "0", "-f", "gif", str(dst)]
+        else:
+            args += ["-vf", ",".join(vf), "-c:v", "libwebp_anim", "-quality", str(quality),
+                     "-compression_level", "4", "-loop", "0", "-f", "webp", str(dst)]  # fmt: skip
+        ctx.update(stage=f"Rendering {spec.format.upper()}" + (f" · {g.out_w}x{g.out_h} @ {fps:g} fps" if target else ""),
+                   progress=0)  # fmt: skip
+        run(args, duration=out_dur, on_progress=ctx.ffmpeg_progress(), cancel=ctx.cancelled, log=ctx.log)
+        size = dst.stat().st_size
+        if not target or size <= target:
+            return
+        # Over: shrink the frame by the measured overshoot (size scales with area), drop fps and WebP quality a bit
+        shrink = (target / size) ** 0.5 * 0.92
+        width = max(64, int(g.out_w * shrink) // 2 * 2)
+        ctx.log(f"{size / 1e6:.2f} MB is over the target: retrying at {width}px wide")
+        spec = spec.model_copy(update={"resize": Resize(width=width, height=None)})
+        default_width = None
+        fps = max(8, round(fps * 0.85)) if fps > 8 else fps
+        quality = max(30, quality - 10)
+        if width == 64:
+            break
+    raise ValueError(f"Couldn't fit the {spec.format.upper()} under {spec.target_size_mb:g} MB - trim it or lower the frame rate")
 
 
 # --------------------------------------------------------------------------- #
@@ -257,8 +288,10 @@ def output_path(src_name: str, spec: ProcessSpec, out_dir: Path) -> Path:
 
 
 def process(src: Path, src_name: str, info: MediaInfo, spec: ProcessSpec, out_dir: Path, ctx: JobContext) -> list[Path]:
-    dst = output_path(src_name, spec, out_dir)
-    tmp = dst.with_name(f"{dst.stem}.formatnt-tmp{dst.suffix}")
+    with _names:  # parallel jobs: reserve the name by creating its temp file before anyone else can pick it
+        dst = output_path(src_name, spec, out_dir)
+        tmp = tmp_path(dst)
+        tmp.touch()
     try:
         _dispatch(src, tmp, info, spec, ctx)
         ctx.check()
@@ -270,8 +303,8 @@ def process(src: Path, src_name: str, info: MediaInfo, spec: ProcessSpec, out_di
 
 def _dispatch(src: Path, dst: Path, info: MediaInfo, spec: ProcessSpec, ctx: JobContext) -> None:
     fmt = spec.format
-    if info.kind == "image":
-        images.process(src, dst, spec, ctx)
+    if info.kind == "image" and not (info.duration and fmt in ANIMATED_OUTPUTS):
+        images.process(src, dst, spec, ctx)  # stills, and the first frame of an animation
         return
 
     if fmt in AUDIO_FORMATS:
@@ -286,8 +319,6 @@ def _dispatch(src: Path, dst: Path, info: MediaInfo, spec: ProcessSpec, ctx: Job
 
     if fmt in ("gif", "webp"):
         encode_animation(src, dst, info, spec, ctx)
-        if spec.rate_mode == "target_size" and dst.stat().st_size > spec.target_size_mb * 1e6:  # type: ignore[operator]
-            ctx.log("Animation is above the target size - lower fps/width or trim it")
         return
 
     if fmt in IMAGE_FORMATS:  # still image from a video: grab, then run the image pipeline on it

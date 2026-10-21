@@ -14,16 +14,31 @@ from . import geometry
 from .jobs import JobContext
 from .spec import ProcessSpec
 
+try:  # HEIC/HEIF (iPhone photos)
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+except ImportError:  # pragma: no cover - dependency is in requirements
+    pass
+
+# A local tool opening the user's own files: no decompression-bomb cap (it rejects big scans and long screenshots)
+Image.MAX_IMAGE_PIXELS = None
+
 PIL_FORMATS = {"png": "PNG", "jpg": "JPEG", "webp": "WEBP", "avif": "AVIF", "bmp": "BMP", "tiff": "TIFF", "gif": "GIF", "ico": "ICO"}
 LOSSY = {"jpg", "webp", "avif"}
 NO_ALPHA = {"jpg", "bmp"}
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
+MAX_SIDE = {"webp": 16383, "jpg": 65500, "gif": 65535}  # hard encoder limits, in pixels per side
 
 
 def load(src: Path) -> Image.Image:
     im = Image.open(src)
     im = ImageOps.exif_transpose(im)  # honour camera orientation
     im.load()
+    if im.mode in ("I", "F") or im.mode.startswith("I;16"):  # 16/32-bit grey: scale to 8 bits instead of clipping
+        hi = im.getextrema()[1]
+        peak = 65535 if im.mode.startswith("I;16") else 255 if hi <= 255 else 65535 if hi <= 65535 else hi
+        im = im.convert("F").point(lambda v: v * 255 / peak).convert("L")
     if im.mode not in ("RGB", "RGBA", "L", "LA"):
         im = im.convert("RGBA" if "A" in im.getbands() or im.info.get("transparency") is not None else "RGB")
     return im
@@ -93,20 +108,63 @@ def encode(im: Image.Image, fmt: str, quality: int) -> bytes:
     return buf.getvalue()
 
 
-def trace_svg(im: Image.Image, dst: Path) -> None:
-    """Real raster -> vector tracing (colour, spline paths) via vtracer."""
+TRACE_MAX_SIDE = 3000  # vector-tracing a bigger raster takes minutes and yields a multi-MB SVG nobody wants
+
+
+def _trace(png: str, dst: str) -> None:  # runs in a child process: vtracer holds the GIL for the whole trace
+    import vtracer
+
+    vtracer.convert_image_to_svg_py(
+        png, dst, colormode="color", hierarchical="stacked", mode="spline",
+        filter_speckle=4, color_precision=6, layer_difference=16, corner_threshold=60,
+        length_threshold=4.0, splice_threshold=45, path_precision=3,
+    )  # fmt: skip
+
+
+def trace_svg(im: Image.Image, dst: Path, ctx: JobContext | None = None) -> None:
+    """Real raster -> vector tracing (colour, spline paths) via vtracer, in its own process so the app stays
+    responsive and the job can be cancelled."""
+    import multiprocessing
+
     try:
-        import vtracer
+        import vtracer  # noqa: F401 - fail here with a clear message rather than in the child
     except ImportError as e:  # pragma: no cover - dependency is in requirements
         raise RuntimeError("SVG export needs the 'vtracer' package (pip install vtracer)") from e
+    if max(im.size) > TRACE_MAX_SIDE:
+        scale = TRACE_MAX_SIDE / max(im.size)
+        if ctx:
+            ctx.log(f"Tracing at {TRACE_MAX_SIDE} px on the long side (source {im.width}x{im.height})")
+        im = im.resize((max(1, int(im.width * scale)), max(1, int(im.height * scale))), Image.Resampling.LANCZOS)
     with tempfile.TemporaryDirectory() as tmp:
         png = Path(tmp) / "in.png"
         im.convert("RGBA").save(png)
-        vtracer.convert_image_to_svg_py(
-            str(png), str(dst), colormode="color", hierarchical="stacked", mode="spline",
-            filter_speckle=4, color_precision=6, layer_difference=16, corner_threshold=60,
-            length_threshold=4.0, splice_threshold=45, path_precision=3,
-        )  # fmt: skip
+        proc = multiprocessing.get_context("spawn").Process(target=_trace, args=(str(png), str(dst)), daemon=True)
+        proc.start()
+        while proc.is_alive():
+            proc.join(0.25)
+            if ctx and ctx.cancelled.is_set():
+                proc.terminate()
+                proc.join()
+                ctx.check()
+        if proc.exitcode != 0 or not dst.exists() or not dst.stat().st_size:  # dst may be a reserved empty file
+            raise RuntimeError(f"Vector tracing failed (exit code {proc.exitcode})")
+
+
+def _quantize(im: Image.Image) -> Image.Image:
+    method = Image.Quantize.FASTOCTREE if im.mode == "RGBA" else Image.Quantize.MEDIANCUT
+    return im.quantize(256, method=method, dither=Image.Dither.FLOYDSTEINBERG)
+
+
+def fit_limits(im: Image.Image, fmt: str, ctx: JobContext | None = None) -> Image.Image:
+    """Shrink to the format's maximum dimensions (WebP can't go past 16383 px a side)."""
+    limit = MAX_SIDE.get(fmt)
+    if not limit or max(im.size) <= limit:
+        return im
+    scale = limit / max(im.size)
+    size = (max(1, int(im.width * scale)), max(1, int(im.height * scale)))
+    if ctx:
+        ctx.log(f"{fmt.upper()} is limited to {limit} px a side: scaled {im.width}x{im.height} to {size[0]}x{size[1]}")
+    return im.resize(size, Image.Resampling.LANCZOS)
 
 
 def fit_to_size(im: Image.Image, fmt: str, target: int, ctx: JobContext | None = None) -> bytes:
@@ -131,6 +189,11 @@ def fit_to_size(im: Image.Image, fmt: str, target: int, ctx: JobContext | None =
             data = encode(im, fmt, 100)
             if len(data) <= target:
                 return data
+            if fmt == "png" and im.mode in ("RGB", "RGBA"):
+                # Like pngquant: 256 colours keeps the resolution and often shrinks a PNG 3-5x
+                data = encode(_quantize(im), fmt, 100)
+                if len(data) <= target:
+                    return data
             ratio = max(min((target / len(data)) ** 0.5 * 0.95, 0.9), 0.3)
         if min(im.size) <= 16:
             break
@@ -143,11 +206,11 @@ def process(src: Path, dst: Path, spec: ProcessSpec, ctx: JobContext) -> None:
     if fmt not in PIL_FORMATS and fmt != "svg":
         raise ValueError(f"Images can't be converted to {fmt.upper()}")
     ctx.update(stage="Processing image", progress=0.1)
-    im = transform(load(src), spec)
+    im = fit_limits(transform(load(src), spec), fmt, ctx)
     ctx.check()
     if fmt == "svg":
         ctx.update(stage="Tracing vectors", progress=0.4)
-        trace_svg(im, dst)
+        trace_svg(im, dst, ctx)
         return
     if spec.rate_mode == "target_size":
         data = fit_to_size(im, fmt, int(spec.target_size_mb * 1e6), ctx)  # type: ignore[operator]

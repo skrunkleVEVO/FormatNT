@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from . import __version__, compressor, downloader, ffmpeg, geometry, hardware, pipeline, presets
+from . import __version__, compressor, downloader, ffmpeg, geometry, hardware, images, pipeline, presets
 from .config import WEB_DIST, WORKSPACE_DIR, Settings, get_settings, output_dir, save_settings
 from .jobs import JobContext, JobQueue
 from .spec import AUDIO_FORMATS, CONTAINER_CODECS, IMAGE_FORMATS, VIDEO_FORMATS, ProcessSpec
@@ -113,8 +113,16 @@ def _probe_any(path: Path) -> ffmpeg.MediaInfo:
             w, h = im.size
             if (im.getexif() or {}).get(0x0112) in (5, 6, 7, 8):  # EXIF says rotated 90/270
                 w, h = h, w
-            return ffmpeg.MediaInfo(kind="image", size=path.stat().st_size, width=w, height=h,
+            info = ffmpeg.MediaInfo(kind="image", size=path.stat().st_size, width=w, height=h,
                                     format_name=(im.format or "").lower())  # fmt: skip
+            if getattr(im, "is_animated", False):  # animated GIF/WebP: a duration marks it as convertible to video
+                frames, ms = im.n_frames, 0
+                for i in range(frames):
+                    im.seek(i)
+                    ms += im.info.get("duration") or 100
+                info.duration, info.fps = ms / 1000, round(frames * 1000 / ms, 3)
+                info.video_codec = {"gif": "gif", "webp": "webp_anim"}.get(info.format_name or "", info.format_name)
+            return info
     return ffmpeg.probe(path)
 
 
@@ -146,9 +154,9 @@ def thumb(file_id: str, t: float = Query(0, ge=0), w: int = Query(480, ge=32, le
     dst = THUMB_DIR / f"{key}.jpg"
     if not dst.exists():
         if f.kind == "image":
-            with Image.open(f.path) as im:
-                im.thumbnail((w, w * 4))
-                im.convert("RGB").save(dst, "JPEG", quality=82)
+            im = images.load(Path(f.path))  # same decoding as conversions: EXIF rotation, 16-bit, HEIC
+            im.thumbnail((w, w * 4))
+            im.convert("RGB").save(dst, "JPEG", quality=82)
         elif f.kind == "video":
             r = subprocess.run(
                 [ffmpeg.FFMPEG or "ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", f.path, "-frames:v", "1",
@@ -180,16 +188,17 @@ def plan(req: PlanRequest) -> dict:
     if f.kind in ("video", "image") and info.width:
         g = geometry.plan(info.width, info.height, crop=spec.crop, rotate=spec.rotate, resize=spec.resize, even=f.kind == "video")
         result |= {"width": g.out_w, "height": g.out_h}
-    if f.kind != "image":
+    moving = f.kind == "video" or (f.kind == "image" and info.duration > 0)  # incl. animated GIF/WebP
+    if f.kind != "image" or moving:
         _, _, dur = pipeline.timeline(info, spec)
         result["duration"] = dur
-        if spec.rate_mode == "target_size" and f.kind == "video" and spec.format in CONTAINER_CODECS:
+        if spec.rate_mode == "target_size" and moving and spec.format in CONTAINER_CODECS:
             try:
                 p = compressor.plan_target_size(info, spec, dur)
                 result |= {"plan": p.dict(), "width": p.width, "height": p.height}
             except ValueError as e:
                 result["error"] = str(e)
-        if f.kind == "video" and spec.format in CONTAINER_CODECS:
+        if moving and spec.format in CONTAINER_CODECS:
             result["encoder"] = pipeline.resolve_encoder(spec)
     return result
 

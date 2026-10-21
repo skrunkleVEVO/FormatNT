@@ -15,6 +15,7 @@ dependencies = [
     "yt-dlp",
     "pillow>=11.3",
     "vtracer>=0.6",
+    "pillow-heif>=0.18",
 ]
 
 [project.optional-dependencies]

@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | **Installer (Windows, recommended)** | Download `formatnt-…-setup.exe` from [Releases](https://github.com/skrunkleVEVO/FormatNT/releases/latest) and run it. Installs for your user only (no admin prompt), adds a Start menu shortcut, and uninstalls from Settings → Apps. | Nothing: FFmpeg is included, and the window is Microsoft Edge in app mode, which every Windows 10/11 PC has |
 | **Portable (Windows)** | Download `formatnt-…-windows-x64.zip`, unzip, double-click `formatnt\formatnt.exe`. Keep the folder together. | Same as above |
-| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.3.1/formatnt-1.3.1-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
+| **pipx (any OS)** | `pipx install https://github.com/skrunkleVEVO/FormatNT/releases/download/v1.3.2/formatnt-1.3.2-py3-none-any.whl` then run `formatnt` | Python 3.10+, FFmpeg on PATH |
 | **From source (Windows)** | `git clone https://github.com/skrunkleVEVO/FormatNT && cd FormatNT && start.bat` | Python 3.10+, Node 20.19+ (first run builds the UI); offers to install FFmpeg via winget |
 
 > **"Windows protected your PC"?** formatnt isn't code-signed yet, so SmartScreen warns about any new download. Click **More info → Run anyway**. With the installer that happens once, at install time; the installed app opens without warnings.
@@ -26,7 +26,7 @@ The Windows app is a desktop app: closing its window stops everything, including
 | --- | --- |
 | **Workspace** | One drop zone for files *and* links. Detects video / audio / image / URL and suggests next steps ("Fit for Discord", "Make a vertical short", "Vectorize to SVG"…). Drop or paste anywhere in the app. |
 | **Downloader** | yt-dlp: videos, audio and playlists (with an item picker). Quality caps up to 8K, MP3/M4A/AAC/Opus/FLAC/WAV extraction, subtitles, embedded cover art, metadata and chapters, SponsorBlock. |
-| **Converter** | MP4 · WebM · MKV · MOV · AVI · GIF · animated WebP / MP3 · WAV · FLAC · AAC · OGG · M4A · Opus / PNG · JPG · WebP · AVIF · SVG (true vector tracing) · ICO · BMP · TIFF. Built-in presets plus your own saved workflows. |
+| **Converter** | MP4 · WebM · MKV · MOV · AVI · GIF · animated WebP / MP3 · WAV · FLAC · AAC · OGG · M4A · Opus / PNG · JPG · WebP · AVIF · SVG (true vector tracing) · ICO · BMP · TIFF. Opens iPhone HEIC photos; animated GIFs and WebPs stay animated, or convert to video. Built-in presets plus your own saved workflows. |
 | **Compressor** | **Target size**: "make this 200 MB clip ≤ 25 MB", with the bitrate plan, resolution and predicted quality shown live before you start. **Target quality**: one 0–100 slider mapped to each encoder's native scale (CRF / CQ / QP / global_quality). Resize presets (4K…480p, 1:1, 9:16, 16:9) or custom size with an aspect-ratio lock. |
 | **Editor / Tools** | Filmstrip timeline with in/out handles (`I` / `O`), frame stepping, a draggable aspect-locked crop box (1:1, 9:16, 16:9, 4:5…), rotate / flip, 0.5×–2× speed, strip audio, grab a frame as PNG. |
 | **Batch Queue** | Background worker pool (1–8 parallel jobs) with live progress, speed, ETA, logs, cancel and retry, streamed over Server-Sent Events. |

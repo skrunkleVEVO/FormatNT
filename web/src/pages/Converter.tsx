@@ -5,7 +5,7 @@ import { FileList } from "../components/Files";
 import { Card, Chips, PRESET_ICONS, Paged, Segmented, Slider, Tabs, Toggle, useTabs } from "../components/ui";
 import { cx } from "../format";
 import { useStore } from "../store";
-import type { Kind, ProcessSpec, VideoCodec } from "../types";
+import type { Kind, ProcessSpec, VideoCodec, WorkFile } from "../types";
 import { GpuToggle, ResizePicker, SavePresetButton, usePlan } from "./shared";
 
 const VIDEO = ["mp4", "webm", "mkv", "mov", "avi", "gif"];
@@ -23,16 +23,20 @@ const NOTE: Record<string, string> = {
 };
 const CODEC_LABEL: Record<string, string> = { h264: "H.264", hevc: "HEVC", av1: "AV1", vp9: "VP9", prores: "ProRes" };
 
-export function compatible(kind: Kind, fmt: string): boolean {
-  if (kind === "video") return ANIMATED.includes(fmt) || AUDIO.includes(fmt) || FRAME.includes(fmt);
-  if (kind === "audio") return AUDIO.includes(fmt);
-  return IMAGE.includes(fmt);
+/** An animated GIF/WebP: an image with a duration. It converts like a video, or to a still of its first frame. */
+export const isAnimated = (f: Pick<WorkFile, "kind" | "info">) => f.kind === "image" && f.info.duration > 0;
+
+export function compatible(f: Pick<WorkFile, "kind" | "info">, fmt: string): boolean {
+  if (f.kind === "video") return ANIMATED.includes(fmt) || AUDIO.includes(fmt) || FRAME.includes(fmt);
+  if (f.kind === "audio") return AUDIO.includes(fmt);
+  return IMAGE.includes(fmt) || (isAnimated(f) && VIDEO.includes(fmt));
 }
 
 export default function Converter() {
   const { files, selected, presets, pendingPreset, set, toast, system, loadPresets } = useStore();
   const sel = files.filter((f) => selected.includes(f.id));
   const kinds = new Set<Kind>(sel.map((f) => f.kind));
+  const anyAnimated = sel.some(isAnimated);
   const [spec, setSpec] = useState<ProcessSpec>({ format: "mp4", quality: 70 });
   const [presetId, setPresetId] = useState<string | null>(null);
 
@@ -51,14 +55,14 @@ export default function Converter() {
     setPresetId(null);
   };
   const fmt = spec.format;
-  const ok = sel.filter((f) => compatible(f.kind, fmt));
+  const ok = sel.filter((f) => compatible(f, fmt));
   const skipped = sel.length - ok.length;
   const lead = ok[0];
   const { plan } = usePlan(lead?.id, lead ? spec : null);
 
   const isContainer = !!system?.container_codecs[fmt];
   const codecs = system?.container_codecs[fmt] ?? [];
-  const leadIsVideo = lead?.kind === "video";
+  const leadIsVideo = lead?.kind === "video" || (!!lead && isAnimated(lead)); // moving picture: codecs, fps, animated WebP
   const shownPresets = presets.filter((p) => !kinds.size || kinds.has(p.category) || (kinds.has("video") && p.category === "audio"));
   const hasRate = (isContainer && leadIsVideo && spec.video_codec !== "prores") || LOSSY_IMAGE.includes(fmt) || (AUDIO.includes(fmt) && !LOSSLESS_AUDIO.includes(fmt));
   const { tab, setTab, tabs } = useTabs([
@@ -68,7 +72,7 @@ export default function Converter() {
   ]);
 
   const groups: { title: string; kind: Kind; formats: string[] }[] = [];
-  if (!kinds.size || kinds.has("video")) groups.push({ title: "Video", kind: "video", formats: kinds.has("video") ? ANIMATED : VIDEO });
+  if (!kinds.size || kinds.has("video") || anyAnimated) groups.push({ title: "Video", kind: "video", formats: kinds.has("video") ? ANIMATED : VIDEO });
   if (!kinds.size || kinds.has("video") || kinds.has("audio")) groups.push({ title: kinds.has("video") && !kinds.has("audio") ? "Audio (extract)" : "Audio", kind: "audio", formats: AUDIO });
   if (!kinds.size || kinds.has("image")) groups.push({ title: "Image", kind: "image", formats: IMAGE });
   else if (kinds.has("video")) groups.push({ title: "Still frame", kind: "image", formats: FRAME });
@@ -120,7 +124,7 @@ export default function Converter() {
                   <div className="formats">
                     {g.formats.map((f) => (
                       <button key={g.kind + f} className={cx("fmt", fmt === f && "on")}
-                        disabled={sel.length > 0 && !sel.some((x) => compatible(x.kind, f))}
+                        disabled={sel.length > 0 && !sel.some((x) => compatible(x, f))}
                         onClick={() => patch({ format: f, video_codec: "auto" })}>
                         {f.toUpperCase()}
                         <small>{g.kind === "video" && f === "webp" ? "animated" : NOTE[f]}</small>

@@ -5,7 +5,7 @@ import { FileList } from "../components/Files";
 import { Card, Chips, Segmented, Slider, Tabs, Toggle, useTabs } from "../components/ui";
 import { bytes, cx, duration } from "../format";
 import { useStore } from "../store";
-import type { Kind, ProcessSpec, Resize, VideoCodec } from "../types";
+import type { Kind, ProcessSpec, Resize, VideoCodec, WorkFile } from "../types";
 import { GpuToggle, ResizePicker, SavePresetButton, usePlan } from "./shared";
 
 const TARGETS = [
@@ -19,6 +19,9 @@ const TARGETS = [
 const QUALITY_WORDS = ["Smallest", "Compact", "Balanced", "High", "Visually lossless"];
 const qualityWord = (q: number) => QUALITY_WORDS[Math.min(4, Math.floor(q / 20.01))];
 const BAND = { Low: 1, Fair: 2, Good: 3, Excellent: 4 } as const;
+const WRITABLE: Record<string, string> = { png: "png", jpg: "jpg", jpeg: "jpg", webp: "webp", avif: "avif", gif: "gif", bmp: "bmp", tif: "tiff", tiff: "tiff", ico: "ico", heic: "jpg" };
+/** "Original" keeps each image's own format (HEIC, which can't be written, becomes JPG). */
+const sourceFormat = (f: WorkFile) => WRITABLE[f.name.split(".").pop()?.toLowerCase() ?? ""] ?? "webp";
 
 export default function Compressor() {
   const { files, selected, set, toast } = useStore();
@@ -30,7 +33,7 @@ export default function Compressor() {
   const [quality, setQuality] = useState(60);
   const [codec, setCodec] = useState<VideoCodec>("h264");
   const [videoFmt, setVideoFmt] = useState("mp4");
-  const [imageFmt, setImageFmt] = useState("webp");
+  const [imageFmt, setImageFmt] = useState("source");
   const [audioFmt, setAudioFmt] = useState("mp3");
   const [resize, setResize] = useState<Resize | null>(null);
   const [hw, setHw] = useState<boolean | null>(null);
@@ -39,9 +42,10 @@ export default function Compressor() {
   const [strip, setStrip] = useState(false);
   const [audioKbps, setAudioKbps] = useState<number | null>(null);
 
-  const specFor = (kind: Kind): ProcessSpec => {
+  const specFor = (kind: Kind, file?: WorkFile): ProcessSpec => {
+    const image = imageFmt === "source" ? (file ? sourceFormat(file) : "webp") : imageFmt;
     const base: ProcessSpec = {
-      format: kind === "video" ? videoFmt : kind === "image" ? imageFmt : audioFmt,
+      format: kind === "video" ? videoFmt : kind === "image" ? image : audioFmt,
       rate_mode: mode, quality, resize: kind === "audio" ? null : resize,
       target_size_mb: mode === "target_size" ? mb : null,
     };
@@ -53,7 +57,7 @@ export default function Compressor() {
     }
     return base;
   };
-  const leadSpec = useMemo(() => (lead ? specFor(lead.kind) : null), [lead?.id, mode, mb, quality, codec, videoFmt, imageFmt, audioFmt, resize, hw, twoPass, downscale, strip, audioKbps]); // eslint-disable-line react-hooks/exhaustive-deps
+  const leadSpec = useMemo(() => (lead ? specFor(lead.kind, lead) : null), [lead?.id, mode, mb, quality, codec, videoFmt, imageFmt, audioFmt, resize, hw, twoPass, downscale, strip, audioKbps]); // eslint-disable-line react-hooks/exhaustive-deps
   const { plan, loading } = usePlan(lead?.id, leadSpec);
   const kinds = new Set(targets.map((f) => f.kind));
   const { tab, setTab, tabs } = useTabs([
@@ -64,11 +68,14 @@ export default function Compressor() {
   ]);
 
   const run = async () => {
-    const byKind = new Map<Kind, string[]>();
-    targets.forEach((f) => byKind.set(f.kind, [...(byKind.get(f.kind) ?? []), f.id]));
+    const groups = new Map<string, WorkFile[]>(); // one request per distinct spec
+    targets.forEach((f) => {
+      const key = `${f.kind}:${specFor(f.kind, f).format}`;
+      groups.set(key, [...(groups.get(key) ?? []), f]);
+    });
     try {
       let n = 0;
-      for (const [kind, ids] of byKind) n += (await api.process(ids, specFor(kind), mode === "target_size" ? `≤ ${mb} MB` : `Quality ${quality}`)).length;
+      for (const fs of groups.values()) n += (await api.process(fs.map((f) => f.id), specFor(fs[0].kind, fs[0]), mode === "target_size" ? `≤ ${mb} MB` : `Quality ${quality}`)).length;
       toast({ tone: "info", title: `${n} compression job${n > 1 ? "s" : ""} queued` });
       set({ queueOpen: true });
     } catch (e) {
@@ -198,7 +205,8 @@ export default function Compressor() {
                 <div className="field">
                   <label>Image format</label>
                   <Segmented block value={imageFmt} onChange={setImageFmt} options={[
-                    { value: "webp", label: "WebP" }, { value: "avif", label: "AVIF" }, { value: "jpg", label: "JPG" }, { value: "png", label: "PNG" },
+                    { value: "source", label: "Original" }, { value: "webp", label: "WebP" }, { value: "avif", label: "AVIF" },
+                    { value: "jpg", label: "JPG" }, { value: "png", label: "PNG" }, { value: "gif", label: "GIF" },
                   ]} />
                 </div>
               )}
@@ -236,7 +244,7 @@ export default function Compressor() {
         </Card>
 
         <div className="row">
-          {lead && <SavePresetButton spec={specFor(lead.kind)} kind={lead.kind} />}
+          {lead && <SavePresetButton spec={specFor(lead.kind, lead)} kind={lead.kind} />}
           <button className="btn primary lg grow" disabled={!targets.length || !!plan?.error} onClick={run}>
             <Gauge size={17} />
             {targets.length ? `Compress ${targets.length} file${targets.length > 1 ? "s" : ""}` : "Select files to compress"}

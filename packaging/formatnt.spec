@@ -21,13 +21,14 @@ if not os.path.isfile(os.path.join(ROOT, "formatnt", "web", "index.html")):
     raise SystemExit("The web UI isn't built: run `npm ci && npm run build` in web/ first.")
 
 vt_datas, vt_binaries, vt_hidden = collect_all("vtracer")
+hf_datas, hf_binaries, hf_hidden = collect_all("pillow_heif")  # HEIC: no PyInstaller hook ships for it
 
 a = Analysis(
     [os.path.join(SPECPATH, "formatnt_entry.py")],
     pathex=[ROOT],
-    datas=[(os.path.join(ROOT, "formatnt", "web"), "formatnt/web"), *vt_datas],
-    binaries=vt_binaries,
-    hiddenimports=[*collect_submodules("formatnt"), *vt_hidden],
+    datas=[(os.path.join(ROOT, "formatnt", "web"), "formatnt/web"), *vt_datas, *hf_datas],
+    binaries=[*vt_binaries, *hf_binaries],
+    hiddenimports=[*collect_submodules("formatnt"), *vt_hidden, *hf_hidden],
     excludes=[
         # Never used at runtime
         "tkinter", "_tkinter", "test", "unittest", "pydoc_data", "lib2to3", "idlelib", "ensurepip", "pytest",
