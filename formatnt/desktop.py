@@ -107,6 +107,47 @@ def _bind() -> socket.socket:
     return sock
 
 
+# Shown while the server imports (a cold start of the packaged app takes seconds), instead of a blank white window.
+# It polls /api/health: the splash answers that with this page, not JSON, so the reload happens once the real
+# server is up. Colours match styles.css.
+SPLASH = (
+    "<!doctype html><html><head><meta charset=utf-8><title>formatnt</title><meta name=color-scheme content=dark>"
+    "<style>html,body{height:100%;margin:0;background:#07080a;color:#686e79;font:13px system-ui,sans-serif;"
+    "display:grid;place-items:center}i{display:block;width:30px;height:30px;margin:0 auto 12px;border-radius:9px;"
+    "background:#c6ff3d;animation:p 1.2s ease-in-out infinite}@keyframes p{50%{opacity:.35}}</style></head>"
+    "<body><div><i></i>Starting…</div><script>(function poll(){fetch('/api/health',{cache:'no-store'})"
+    ".then(function(r){return r.json()}).then(function(){location.reload()})"
+    ".catch(function(){setTimeout(poll,120)})})()</script></body></html>"
+).encode()
+
+
+def _serve_splash(sock: socket.socket, stop: threading.Event) -> None:
+    """Answer every request with SPLASH until the real server is ready (it then accepts on the same socket)."""
+    import select
+
+    response = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
+        b"Connection: close\r\nContent-Length: " + str(len(SPLASH)).encode() + b"\r\n\r\n" + SPLASH
+    )
+    while not stop.is_set():
+        try:
+            if not select.select([sock], [], [], 0.1)[0] or stop.is_set():
+                continue
+            conn, _ = sock.accept()
+        except (BlockingIOError, InterruptedError):  # uvicorn won the race for that connection
+            continue
+        except OSError:  # the socket was closed
+            return
+        try:
+            conn.settimeout(2)
+            conn.recv(65536)
+            conn.sendall(response)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+
 def _find_browser() -> str | None:
     """Edge first (it's part of Windows), then Chrome / Chromium."""
     if sys.platform == "win32":
@@ -139,6 +180,8 @@ def _app_window(browser: str, url: str) -> list[str]:
         # A clean, quiet window: no first-run pages, default-browser nags, sign-in or translate prompts, and no
         # background process left behind once the window closes (that would keep formatnt running).
         "--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--disable-sync",
+        # Faster start: no extensions to load, no update checks or other background traffic for a local page.
+        "--disable-extensions", "--disable-background-networking", "--disable-component-update",
         "--disable-features=Translate,msEdgeSidebarV2,msUndersideButton,msImplicitSignin,EdgeCollections",
     ]
 
@@ -165,6 +208,29 @@ def _shutdown(server: object, thread: threading.Thread) -> None:
         time.sleep(0.1)
     server.should_exit = True  # type: ignore[attr-defined]
     thread.join(timeout=5)
+
+
+def _wait_until_closed(window: subprocess.Popen, thread: threading.Thread) -> None:
+    """Return once the formatnt window is gone.
+
+    The Edge process we started isn't always the one showing the window: if a browser process for this profile is
+    already running (a previous window still closing, or Edge relaunching itself after an update), it hands the
+    window over and exits at once. Waiting on it alone shut the server down under a window that was still open.
+    So the window also counts as open while a page is connected to /api/events, which every formatnt page is.
+    """
+    from .server import engine
+
+    last_seen, seen_page = time.monotonic(), False
+    while thread.is_alive():
+        now = time.monotonic()
+        if engine.listeners:
+            last_seen, seen_page = now, True
+        elif window.poll() is None:
+            last_seen = now
+        # Grace: a reload or reconnect takes a moment; a handed-over window still has to load the UI the first time.
+        elif now - last_seen > (4 if seen_page else 30):
+            return
+        time.sleep(0.25)
 
 
 def main() -> None:
@@ -200,18 +266,22 @@ def _run() -> None:
     port_file.write_text(str(port))
     print(f"{APP_NAME} {__version__} on {url}, window: {browser or 'default browser'}")
 
-    # Open the window first: it shows as soon as the server answers, while the server imports in parallel.
+    # Open the window first, on the splash page, while the server imports in parallel.
+    splash_done = threading.Event()
+    splash = threading.Thread(target=_serve_splash, args=(sock, splash_done), daemon=True, name="splash")
+    splash.start()
     window = subprocess.Popen(_app_window(browser, url)) if browser else None
     server, thread = _start_server(sock)
-    for _ in range(600):
+    for _ in range(1200):
         if server.started or not thread.is_alive():
             break
-        time.sleep(0.05)
+        time.sleep(0.025)
+    splash_done.set()
     if not server.started:
         raise RuntimeError("the local server didn't start")
 
     if window:
-        window.wait()  # the window was closed
+        _wait_until_closed(window, thread)
     else:
         webbrowser.open(url)
         _message_box(f"{APP_NAME} is open in your browser at {url}.\n\nClick OK to quit {APP_NAME}.", 0x40)

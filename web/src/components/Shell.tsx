@@ -129,10 +129,10 @@ export function Toasts() {
               <b>{t.title}</b>
               {t.body && <p title={t.body}>{t.body}</p>}
             </div>
-            {t.action && (
-              <button className="btn sm act" onClick={() => { t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>
-            )}
-            <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => dismiss(t.id)}><X size={14} /></button>
+            {t.actions?.map((a) => (
+              <button key={a.label} className="btn sm act" onClick={() => { a.run(); dismiss(t.id); }}>{a.label}</button>
+            ))}
+            <button className="icon-btn" style={{ width: 24, height: 24 }} aria-label="Dismiss" onClick={() => dismiss(t.id)}><X size={14} /></button>
           </div>
         );
       })}

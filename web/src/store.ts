@@ -7,7 +7,7 @@ export interface Toast {
   tone: "ok" | "err" | "info";
   title: string;
   body?: string;
-  action?: { label: string; run: () => void };
+  actions?: { label: string; run: () => void }[];
 }
 
 const PAGES: Page[] = ["workspace", "downloader", "converter", "compressor", "editor", "queue", "settings"];
@@ -100,14 +100,12 @@ export const useStore = create<State>((set, get) => ({
     const name = files.length === 1 ? files[0].name : `${files.length} files`;
     set((s) => ({ uploads: [...s.uploads, { key, name, progress: 0 }] }));
     try {
-      const added = await uploadFiles(files, (p) =>
+      const { added, errors } = await uploadFiles(files, (p) =>
         set((s) => ({ uploads: s.uploads.map((u) => (u.key === key ? { ...u, progress: p } : u)) })),
       );
       set((s) => ({ files: [...s.files, ...added], selected: [...new Set([...s.selected, ...added.map((f) => f.id)])] }));
+      errors.forEach((body) => get().toast({ tone: "err", title: "Couldn't add a file", body }));
       return added;
-    } catch (e) {
-      get().toast({ tone: "err", title: "Upload failed", body: String((e as Error).message) });
-      return [];
     } finally {
       set((s) => ({ uploads: s.uploads.filter((u) => u.key !== key) }));
     }
@@ -173,12 +171,18 @@ function applyEvent(e: JobEvent, set: (fn: (s: State) => Partial<State>) => void
       tone: "ok",
       title: j.kind === "download" ? "Download complete" : j.kind === "frame" ? "Frame saved" : "Export complete",
       body: out ? `${out.name}` : j.title,
-      action: out ? { label: "Show in folder", run: () => api.reveal(j.id, 0) } : undefined,
+      actions: out
+        ? [{ label: "Open", run: () => openOutput(j.id) }, { label: "Folder", run: () => api.reveal(j.id, 0) }]
+        : undefined,
     });
   } else if (j.status === "failed") {
     get().toast({ tone: "err", title: `Failed · ${j.title}`, body: j.error ?? undefined });
   }
 }
+
+/** Open a job's result in its default app; says so if it was moved or deleted since. */
+export const openOutput = (id: string, n = 0) =>
+  api.open(id, n).catch((e: Error) => useStore.getState().toast({ tone: "err", title: "Couldn't open the file", body: e.message }));
 
 /** Jobs newest-first. */
 export const sortedJobs = (jobs: Record<string, Job>) => Object.values(jobs).sort((a, b) => b.created - a.created);

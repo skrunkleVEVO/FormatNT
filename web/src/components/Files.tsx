@@ -168,7 +168,14 @@ export function FileList({ kinds, single, value, onPick, empty }: {
           </div>
         }
         render={(f) => (
-          <div key={f.id} className={cx("file", sel(f.id) && "sel")} onClick={() => (single ? onPick?.(f.id) : toggleSelect(f.id))}>
+          <div key={f.id} className={cx("file", sel(f.id) && "sel")} role={single ? "radio" : "checkbox"} aria-checked={sel(f.id)} tabIndex={0}
+            onClick={() => (single ? onPick?.(f.id) : toggleSelect(f.id))}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget || (e.key !== " " && e.key !== "Enter")) return;
+              e.preventDefault();
+              if (single) onPick?.(f.id);
+              else toggleSelect(f.id);
+            }}>
             {single ? <span className={cx("check", sel(f.id) && "on")} style={{ borderRadius: 99 }} /> : <Check on={sel(f.id)} />}
             <FileThumb file={f} />
             <div style={{ minWidth: 0 }}>
@@ -176,7 +183,7 @@ export function FileList({ kinds, single, value, onPick, empty }: {
               <div className="meta">{fileMeta(f).map((m, i) => <span key={i}>{m}</span>)}</div>
             </div>
             <div className="acts">
-              <button className="icon-btn" title="Remove from workspace" onClick={(e) => { e.stopPropagation(); removeFile(f.id); }}>
+              <button className="icon-btn" title="Remove from workspace" aria-label={`Remove ${f.name}`} onClick={(e) => { e.stopPropagation(); removeFile(f.id); }}>
                 <Trash2 size={14} />
               </button>
             </div>

@@ -44,7 +44,8 @@ export const api = {
   cancel: (id: string) => req<Job>("POST", `/api/jobs/${id}/cancel`),
   retry: (id: string) => req<Job>("POST", `/api/jobs/${id}/retry`),
   clearJobs: () => req<{ removed: string[] }>("POST", "/api/jobs/clear"),
-  outputUrl: (id: string, n: number) => `/api/jobs/${id}/outputs/${n}`,
+  /** Opens the saved file in its default app (not in this window: that would play it or download it again). */
+  open: (id: string, n: number) => req("POST", `/api/jobs/${id}/outputs/${n}/open`),
   reveal: (id: string, n: number) => req("POST", `/api/jobs/${id}/outputs/${n}/reveal`),
   revealOutputDir: () => req("POST", "/api/reveal-output-dir"),
 
@@ -53,17 +54,35 @@ export const api = {
   deletePreset: (id: string) => req("DELETE", `/api/presets/${id}`),
 };
 
-/** Multipart upload via XHR so we get real upload progress (fetch can't report it). */
-export function uploadFiles(files: File[], onProgress: (frac: number) => void): Promise<WorkFile[]> {
+/** Each file as a raw body, written straight to disk (no multipart spooling), via XHR for real upload progress
+ * (fetch can't report it). One bad file doesn't stop the rest: its error comes back alongside the files that worked. */
+export async function uploadFiles(
+  files: File[],
+  onProgress: (frac: number) => void,
+): Promise<{ added: WorkFile[]; errors: string[] }> {
+  const total = files.reduce((n, f) => n + f.size, 0) || 1;
+  const added: WorkFile[] = [];
+  const errors: string[] = [];
+  let done = 0;
+  for (const file of files) {
+    try {
+      added.push(await uploadOne(file, (loaded) => onProgress((done + loaded) / total)));
+    } catch (e) {
+      errors.push((e as Error).message);
+    }
+    done += file.size;
+  }
+  return { added, errors };
+}
+
+function uploadOne(file: File, onLoaded: (bytes: number) => void): Promise<WorkFile> {
   return new Promise((resolve, reject) => {
-    const form = new FormData();
-    files.forEach((f) => form.append("files", f, f.name));
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/files");
-    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.open("PUT", `/api/files/stream?name=${encodeURIComponent(file.name)}`);
+    xhr.upload.onprogress = (e) => onLoaded(e.loaded);
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) return resolve(JSON.parse(xhr.responseText));
-      let msg = `Upload failed (${xhr.status})`;
+      let msg = `Couldn't add ${file.name} (${xhr.status})`;
       try {
         msg = JSON.parse(xhr.responseText).detail ?? msg;
       } catch {
@@ -71,8 +90,8 @@ export function uploadFiles(files: File[], onProgress: (frac: number) => void): 
       }
       reject(new ApiError(msg));
     };
-    xhr.onerror = () => reject(new ApiError("Upload failed - is formatnt still running?"));
-    xhr.send(form);
+    xhr.onerror = () => reject(new ApiError(`Couldn't add ${file.name} - is formatnt still running?`));
+    xhr.send(file);
   });
 }
 

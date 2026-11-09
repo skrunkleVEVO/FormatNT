@@ -8,7 +8,6 @@ import time
 from pathlib import Path
 from typing import Literal
 
-import yt_dlp
 from pydantic import BaseModel, Field
 
 from . import ffmpeg
@@ -60,6 +59,8 @@ def _best_thumb(info: dict) -> str | None:
 
 
 def inspect(url: str) -> dict:
+    import yt_dlp  # imported on first use: it's the slowest import at startup (see server.warm_up)
+
     """Metadata without downloading. Playlists are listed flat (fast, like --flat-playlist)."""
     with _cache_lock:
         hit = _cache.get(url)
@@ -173,6 +174,8 @@ def download_job(item: DownloadItem, req: DownloadRequest):
     """Return a JobFn that downloads one item."""
 
     def fn(ctx: JobContext) -> list[Path]:
+        import yt_dlp
+
         if not ffmpeg.FFMPEG:
             raise RuntimeError("FFmpeg is required for downloads - install it and restart formatnt")
         out = output_dir(yt_dlp.utils.sanitize_filename(req.folder)[:120] if req.folder else None)

@@ -46,3 +46,14 @@ def test_rejects_bad_input():
     assert c.post("/api/inspect", json={"url": "notaurl"}).status_code == 400
     assert c.post("/api/plan", json={"file_id": "nope", "spec": {"format": "mp4"}}).status_code == 404
     assert c.post("/api/jobs/process", json={"file_ids": ["x"], "spec": {"format": "exe"}}).status_code == 422
+
+
+def test_stream_upload(media):
+    c = TestClient(app)
+    data = media["image"].read_bytes()
+    f = c.put("/api/files/stream", params={"name": "../sub/frame, 1.png"}, content=data).json()
+    assert f["kind"] == "image" and f["name"] == "frame, 1.png" and f["info"]["width"] == 1280
+    assert c.get(f"/api/files/{f['id']}/raw").content == data
+    assert c.put("/api/files/stream", params={"name": "notes.exe"}, content=b"x").status_code == 415
+    assert c.put("/api/files/stream", params={"name": "broken.mp4"}, content=b"not a video").status_code == 422
+    assert c.post("/api/jobs/nope/outputs/0/open").status_code == 404

@@ -16,7 +16,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
-import yt_dlp
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -95,16 +94,46 @@ async def upload(files: list[UploadFile]) -> list[dict]:
         dst = folder / name
         with dst.open("wb") as fh:
             await asyncio.to_thread(shutil.copyfileobj, up.file, fh, 4 * 1024 * 1024)
-        try:
-            info = await asyncio.to_thread(_probe_any, dst)
-        except Exception as e:  # noqa: BLE001
-            shutil.rmtree(folder, ignore_errors=True)
-            raise HTTPException(422, f"Couldn't read {name}: {e}") from e
-        f = StoredFile(fid, name, str(dst), info.kind, info.dict(), time.time())
-        (folder / "meta.json").write_text(json.dumps(asdict(f)), "utf-8")
-        FILES[fid] = f
-        out.append(f.public())
+        out.append(await _register(fid, dst))
     return out
+
+
+@app.put("/api/files/stream")
+async def upload_stream(request: Request, name: str = Query(..., min_length=1)) -> dict:
+    """One file as the raw request body, written straight into the workspace.
+
+    The UI uses this instead of the multipart route above: a multipart upload is spooled to a temp file and then
+    copied again, so every added file was written to disk twice.
+    """
+    name = Path(name).name
+    if not ffmpeg.kind_of(name):
+        raise HTTPException(415, f"Unsupported file type: {name}")
+    fid = uuid.uuid4().hex[:12]
+    folder = WORKSPACE_DIR / fid
+    folder.mkdir(parents=True)
+    dst = folder / name
+    try:
+        # Plain writes as chunks arrive: each lands in the OS write cache in microseconds, so the event loop
+        # (and the live job stream) never waits on them, and batching through threads measured slower.
+        with dst.open("wb", buffering=1024 * 1024) as fh:
+            async for chunk in request.stream():
+                fh.write(chunk)
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)  # the UI was closed or canceled mid-upload
+        raise
+    return await _register(fid, dst)
+
+
+async def _register(fid: str, dst: Path) -> dict:
+    try:
+        info = await asyncio.to_thread(_probe_any, dst)
+    except Exception as e:  # noqa: BLE001
+        shutil.rmtree(dst.parent, ignore_errors=True)
+        raise HTTPException(422, f"Couldn't read {dst.name}: {e}") from e
+    f = StoredFile(fid, dst.name, str(dst), info.kind, info.dict(), time.time())
+    (dst.parent / "meta.json").write_text(json.dumps(asdict(f)), "utf-8")
+    FILES[fid] = f
+    return f.public()
 
 
 def _probe_any(path: Path) -> ffmpeg.MediaInfo:
@@ -258,6 +287,8 @@ async def inspect(body: dict) -> dict:
     url = str(body.get("url", "")).strip()
     if not url.startswith(("http://", "https://")):
         raise HTTPException(400, "Enter a full http(s) URL")
+    import yt_dlp
+
     try:
         return await asyncio.to_thread(downloader.inspect, url)
     except yt_dlp.utils.DownloadError as e:
@@ -326,13 +357,35 @@ def reveal_output(job_id: str, n: int) -> dict:
     return {"ok": True}
 
 
+@app.post("/api/jobs/{job_id}/outputs/{n}/open")
+def open_output(job_id: str, n: int) -> dict:
+    """Open a result in its default app (Photos, the video player...).
+
+    The file is already saved in the output folder. Linking to it from the UI instead opened a browser tab that
+    played it or offered to download it a second time.
+    """
+    p = _output(job_id, n)
+    if not p.exists():
+        raise HTTPException(404, f"{p.name} was moved or deleted")
+    if sys.platform == "win32":
+        # Through Explorer, not os.startfile: the player would be our child, in the desktop app's kill-on-close Job
+        # Object, and close along with formatnt. Quoted by hand, as Explorer splits unquoted arguments at commas.
+        # A type with no associated app gets Windows' "How do you want to open this file?" picker.
+        detached(f'explorer "{p}"')
+    elif sys.platform == "darwin":
+        detached(["open", str(p)])
+    else:
+        detached(["xdg-open", str(p)])
+    return {"ok": True}
+
+
 @app.post("/api/reveal-output-dir")
 def reveal_output_dir() -> dict:
     _reveal(output_dir(), select=False)
     return {"ok": True}
 
 
-def detached(cmd: list[str]) -> None:
+def detached(cmd: list[str] | str) -> None:
     """Start a program that should outlive formatnt (the desktop app kills its Job Object's processes on exit)."""
     try:
         subprocess.Popen(cmd, creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB)
@@ -413,13 +466,26 @@ def system(refresh: bool = False) -> dict:
         "version": __version__,
         "ffmpeg": ffmpeg.version(),
         "ffmpeg_path": ffmpeg.FFMPEG,
-        "ytdlp": yt_dlp.version.__version__,
+        "ytdlp": _ytdlp_version(),
         "hardware": hardware.detect(refresh=refresh),
         "output_dir": str(output_dir()),
         "formats": {"video": VIDEO_FORMATS, "audio": AUDIO_FORMATS, "image": IMAGE_FORMATS},
         "container_codecs": {k: v[1] for k, v in CONTAINER_CODECS.items()},
         "platform": sys.platform,
     }
+
+
+def _ytdlp_version() -> str:
+    from yt_dlp.version import __version__ as v  # loads the yt_dlp package: warm_up() has usually done that already
+
+    return v
+
+
+def warm_up() -> None:
+    """Load what the first link and the first encode need, after the window is up rather than before it."""
+    import yt_dlp  # noqa: F401 - ~0.5 s, the slowest import
+
+    hardware.detect()
 
 
 @app.get("/api/health")
@@ -453,5 +519,6 @@ else:
 
 
 _load_workspace()
-threading.Thread(target=hardware.detect, daemon=True, name="hw-detect").start()
+# Once the server is up, so it doesn't slow down serving the first page.
+app.router.on_startup.append(lambda: threading.Thread(target=warm_up, daemon=True, name="warm-up").start())
 os.environ.setdefault("PYTHONIOENCODING", "utf-8")

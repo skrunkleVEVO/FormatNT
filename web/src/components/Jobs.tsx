@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { bytes, cx, duration } from "../format";
+import { openOutput } from "../store";
 import type { Job } from "../types";
 import { Progress } from "./ui";
 
@@ -75,7 +76,7 @@ export function JobCard({ job, compact }: { job: Job; compact?: boolean }) {
         )}
         {out && (
           <>
-            <a className="icon-btn" title="Open" href={api.outputUrl(job.id, 0)} target="_blank" rel="noreferrer"><ExternalLink size={15} /></a>
+            <button className="icon-btn" title="Open" onClick={() => openOutput(job.id)}><ExternalLink size={15} /></button>
             <button className="icon-btn" title="Show in folder" onClick={() => api.reveal(job.id, 0)}><FolderSearch size={15} /></button>
           </>
         )}

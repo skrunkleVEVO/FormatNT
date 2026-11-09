@@ -189,6 +189,11 @@ class JobQueue:
         self._listeners.append((asyncio.get_running_loop(), q))
         return q
 
+    @property
+    def listeners(self) -> int:
+        """Open UI pages (each holds one /api/events stream)."""
+        return len(self._listeners)
+
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._listeners = [(lp, lq) for lp, lq in self._listeners if lq is not q]
 
