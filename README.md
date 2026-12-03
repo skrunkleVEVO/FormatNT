@@ -5,6 +5,22 @@
 [![CI](https://github.com/skrunkleVEVO/FormatNT/actions/workflows/ci.yml/badge.svg)](https://github.com/skrunkleVEVO/FormatNT/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/skrunkleVEVO/FormatNT)](https://github.com/skrunkleVEVO/FormatNT/releases/latest)
 
+![The Editor: a clip trimmed between the in/out handles, cropped to 9:16, with the hover preview on the timeline](docs/screenshots/editor.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/workspace.png" alt="Workspace"><br><b>Workspace</b>: drop files or paste a link; formatnt suggests what to do next.</td>
+    <td width="50%"><img src="docs/screenshots/compressor.png" alt="Compressor"><br><b>Compressor</b>: pick a target size and see the bitrate plan and predicted quality before you start.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/converter.png" alt="Converter"><br><b>Converter</b>: any format to any format, with one-click presets.</td>
+    <td><img src="docs/screenshots/queue.png" alt="Batch Queue"><br><b>Batch Queue</b>: background jobs with progress, results and logs.</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/command-palette.png" alt="Command palette" width="50%"><br><b>Ctrl K</b> searches every action, page and preset.</td>
+  </tr>
+</table>
+
 ## Install
 
 | Way | Steps | Needs |
