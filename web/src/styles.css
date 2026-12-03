@@ -726,6 +726,23 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tl-handle::before { content: ""; width: 6px; height: 26px; border-radius: 4px; background: var(--accent); box-shadow: 0 0 12px var(--accent-glow); }
 .tl-head { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 8px rgba(255, 255, 255, 0.7); pointer-events: none; z-index: 3; }
 .tl-head::before { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: #fff; }
+.timeline.dragging { cursor: grabbing; }
+.timeline-wrap { position: relative; flex-shrink: 0; }
+.tl-hover { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: rgba(255, 255, 255, 0.45); pointer-events: none; z-index: 3; }
+.tl-tip {
+  position: absolute; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 20; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px; border-radius: 8px;
+  background: rgba(10, 10, 12, 0.92); border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.tl-tip img { display: block; width: 128px; max-height: 128px; object-fit: contain; border-radius: 5px; background: #000; }
+.tl-tip span { font: 600 11px/1 var(--mono); color: #fff; padding: 1px 4px 2px; }
+.tl-ruler { position: relative; height: 15px; margin-top: 3px; }
+.tl-ruler span { position: absolute; top: 0; transform: translateX(-50%); font: 500 10px/1 var(--mono); color: var(--text-3); white-space: nowrap; padding-top: 4px; }
+.tl-ruler span::before { content: ""; position: absolute; top: 0; left: 50%; width: 1px; height: 3px; background: var(--text-3); }
+.tl-ruler span.first { transform: none; }
+.tl-ruler span.first::before { left: 0; }
+.tl-ruler span.last { transform: translateX(-100%); }
+.tl-ruler span.last::before { left: auto; right: 0; }
 .tc-inputs { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
 
 .tool-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }

@@ -70,11 +70,40 @@ function EditorBody({ file }: { file: WorkFile }) {
   const [quality, setQuality] = useState(72);
 
   // ---- playback ------------------------------------------------------- //
+  // A <video> can only do one seek at a time. Setting currentTime on every pointer move while scrubbing queues seeks
+  // faster than the decoder finishes them, so the picture lagged far behind the playhead or froze. Seeks are
+  // coalesced instead: while one is in flight only the latest target is kept, and it is applied on "seeked".
+  const pendingSeek = useRef<number | null>(null);
+  const scrubbing = useRef(false);
+  const resumeAfterScrub = useRef(false);
   const seek = useCallback((v: number) => {
     const c = clamp(v, 0, dur);
     setT(c);
-    if (media.current && !fallback) media.current.currentTime = c;
+    const m = media.current;
+    if (!m || fallback) return;
+    if (m.seeking) pendingSeek.current = c;
+    else m.currentTime = c;
   }, [dur, fallback]);
+
+  useEffect(() => {
+    const m = media.current;
+    if (!m) return;
+    const onSeeked = () => {
+      const next = pendingSeek.current;
+      pendingSeek.current = null;
+      if (next != null && Math.abs(next - m.currentTime) > 1e-3) m.currentTime = next;
+    };
+    m.addEventListener("seeked", onSeeked);
+    return () => m.removeEventListener("seeked", onSeeked);
+  }, [fallback]);
+
+  const scrub = useCallback((on: boolean) => {
+    const m = media.current;
+    scrubbing.current = on;
+    if (!m || fallback) return;
+    if (on) { resumeAfterScrub.current = !m.paused; if (!m.paused) m.pause(); }
+    else if (resumeAfterScrub.current) { resumeAfterScrub.current = false; void m.play(); }
+  }, [fallback]);
 
   useEffect(() => {
     const m = media.current;
@@ -82,14 +111,16 @@ function EditorBody({ file }: { file: WorkFile }) {
     m.playbackRate = speed;
     let raf = 0;
     const tick = () => {
-      setT(m.currentTime);
-      if (m.currentTime >= end - 0.03) { m.pause(); m.currentTime = start; }
+      // while a seek is in flight currentTime still holds the old position; don't let it yank the playhead back
+      if (!scrubbing.current && !m.seeking && pendingSeek.current == null) setT(m.currentTime);
+      if (m.currentTime >= end - 0.03) { m.pause(); m.currentTime = start; setT(start); }
       raf = requestAnimationFrame(tick);
     };
-    const onPlay = () => { setPlaying(true); raf = requestAnimationFrame(tick); };
+    const onPlay = () => { setPlaying(true); cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); };
     const onPause = () => { setPlaying(false); cancelAnimationFrame(raf); };
     m.addEventListener("play", onPlay);
     m.addEventListener("pause", onPause);
+    if (!m.paused) onPlay();
     return () => { m.removeEventListener("play", onPlay); m.removeEventListener("pause", onPause); cancelAnimationFrame(raf); };
   }, [speed, start, end]);
 
@@ -207,7 +238,7 @@ function EditorBody({ file }: { file: WorkFile }) {
               <button className="btn sm" onClick={() => setStart(clamp(t, 0, end - 0.1))} title="Set the in-point here (I)">In <span className="kbd">I</span></button>
               <button className="btn sm" onClick={() => setEnd(clamp(t, start + 0.1, dur))} title="Set the out-point here (O)">Out <span className="kbd">O</span></button>
             </div>
-            <Timeline file={file} dur={dur} t={t} start={start} end={end} onSeek={seek} onStart={setStart} onEnd={setEnd} />
+            <Timeline file={file} dur={dur} t={t} start={start} end={end} onSeek={seek} onScrub={scrub} onStart={setStart} onEnd={setEnd} />
           </>
         )}
       </div>
@@ -287,12 +318,25 @@ function TimeInput({ label, value, onCommit }: { label: string; value: number; o
   );
 }
 
-function Timeline({ file, dur, t, start, end, onSeek, onStart, onEnd }: {
+/** A tick spacing that gives roughly 6-10 labelled ticks across `dur`. */
+function tickStep(dur: number) {
+  const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+  return steps.find((s) => dur / s <= 10) ?? 3600;
+}
+const shortTime = (s: number, step: number) => {
+  const m = Math.floor(s / 60), r = s - m * 60;
+  const sec = step < 1 ? r.toFixed(step < 0.5 ? 2 : 1).padStart(step < 0.5 ? 5 : 4, "0") : String(Math.round(r)).padStart(2, "0");
+  return `${m}:${sec}`;
+};
+
+function Timeline({ file, dur, t, start, end, onSeek, onScrub, onStart, onEnd }: {
   file: WorkFile; dur: number; t: number; start: number; end: number;
-  onSeek: (v: number) => void; onStart: (v: number) => void; onEnd: (v: number) => void;
+  onSeek: (v: number) => void; onScrub: (on: boolean) => void; onStart: (v: number) => void; onEnd: (v: number) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<"start" | "end" | "head" | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
   const frames = 12;
   const pos = (v: number) => `${(dur ? v / dur : 0) * 100}%`;
   const timeAt = (clientX: number) => {
@@ -300,22 +344,47 @@ function Timeline({ file, dur, t, start, end, onSeek, onStart, onEnd }: {
     return clamp((clientX - r.left) / r.width, 0, 1) * dur;
   };
   const move = (e: RPointerEvent) => {
-    if (!drag.current) return;
     const v = timeAt(e.clientX);
-    if (drag.current === "start") onStart(clamp(v, 0, end - 0.1));
-    else if (drag.current === "end") onEnd(clamp(v, start + 0.1, dur));
-    onSeek(drag.current === "head" ? v : clamp(v, 0, dur));
+    setHover(v);
+    if (!drag.current) return;
+    if (drag.current === "start") { const s = clamp(v, 0, end - 0.1); onStart(s); onSeek(s); }
+    else if (drag.current === "end") { const s = clamp(v, start + 0.1, dur); onEnd(s); onSeek(s); }
+    else onSeek(v);
   };
+  const stop = () => {
+    if (!drag.current) return;
+    drag.current = null;
+    setDragging(false);
+    onScrub(false);
+  };
+  const step = tickStep(dur);
+  const ticks = dur > 0 ? Array.from({ length: Math.floor(dur / step) + 1 }, (_, i) => i * step) : [];
+  // the tooltip frame: snap to ~1/120 of the clip so hovering doesn't ask the server for a new frame every pixel
+  const thumbT = hover == null ? 0 : Math.min(dur, Math.round(hover / (dur / 120 || 1)) * (dur / 120 || 1));
+  const shown = dragging ? t : hover;
   return (
-    <div className="timeline" ref={ref}
+    <div className="timeline-wrap">
+    {shown != null && dur > 0 && (
+      <div className="tl-tip" style={{ left: `clamp(48px, ${pos(shown)}, calc(100% - 48px))` }}>
+        {file.kind === "video" && !dragging && <img src={api.thumbUrl(file.id, thumbT, 160)} alt="" draggable={false} />}
+        <span>{timecode(shown)}</span>
+      </div>
+    )}
+    <div className={cx("timeline", dragging && "dragging")} ref={ref}
       onPointerDown={(e) => {
-        (e.target as HTMLElement).setPointerCapture(e.pointerId);
+        if (e.button !== 0) return;
+        ref.current!.setPointerCapture(e.pointerId);
         const which = (e.target as HTMLElement).dataset.handle as "start" | "end" | undefined;
         drag.current = which ?? "head";
+        setDragging(true);
+        onScrub(true);
         if (!which) onSeek(timeAt(e.clientX));
       }}
       onPointerMove={move}
-      onPointerUp={() => (drag.current = null)}>
+      onPointerUp={stop}
+      onPointerCancel={stop}
+      onLostPointerCapture={stop}
+      onPointerLeave={() => !drag.current && setHover(null)}>
       {file.kind === "video" && (
         <div className="filmstrip">
           {Array.from({ length: frames }, (_, i) => (
@@ -335,7 +404,14 @@ function Timeline({ file, dur, t, start, end, onSeek, onStart, onEnd }: {
       <div className="tl-range" style={{ left: pos(start), width: `calc(${pos(end)} - ${pos(start)})` }} />
       <div className="tl-handle" data-handle="start" style={{ left: pos(start) }} title="In-point (I)" />
       <div className="tl-handle" data-handle="end" style={{ left: pos(end) }} title="Out-point (O)" />
+      {hover != null && !dragging && <div className="tl-hover" style={{ left: pos(hover) }} />}
       <div className="tl-head" style={{ left: pos(t) }} />
+    </div>
+    <div className="tl-ruler">
+      {ticks.map((s) => (
+        <span key={s} style={{ left: pos(s) }} className={cx(s === 0 && "first", s > dur - step * 0.6 && s > 0 && "last")}>{shortTime(s, step)}</span>
+      ))}
+    </div>
     </div>
   );
 }
